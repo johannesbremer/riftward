@@ -65,13 +65,7 @@ pub fn build(arena: Arena, palette: [u32; 4]) -> (Mesh, Mesh) {
     ];
     // Evaluate the halo on a denser grid near the horizon.
     let mut levels = vec![-FRAC_PI_2, -0.74, -0.24];
-    if arena == Fjord {
-        // Resolve the narrow lower fringe of each aurora curtain.
-        levels.extend([-0.15, -0.035, 0., 0.035]);
-        levels.extend((9..=160).map(|i| i as f32 / 200.));
-    } else {
-        levels.extend((-6..=32).map(|i| i as f32 / 40.));
-    }
+    levels.extend((-6..=32).map(|i| i as f32 / 40.));
     levels.push(FRAC_PI_2);
     let vertex = |a: f32, h: f32| {
         let dir = radial(a) * h.cos() + Vec3::Y * h.sin();
@@ -91,38 +85,20 @@ pub fn build(arena: Arena, palette: [u32; 4]) -> (Mesh, Mesh) {
             c = c.lerp(tint(0xff9125, 1.).into(), (-7. * across.powi(2) - 31. * (h - 0.09).powi(2)).exp());
             c = c.lerp(tint(0xffdb62, 1.).into(), (-10. * (d - 0.11).max(0.)).exp());
         }
-        if arena == Fjord {
-            for j in [0., 1.] {
-                let edge = 0.19 + j * 0.21 + 0.078 * (a * 5. + j).sin() + 0.038 * (a * 11.).cos();
-                let t = h - edge;
-                let width = if t < 0. { 0.045 } else { 0.28 };
-                let f = (1. - t.abs() / width).max(0.);
-                let ray = (0.78 + 0.14 * (a * 49.).sin() + 0.08 * (a * 79.).cos()) * f * f * (3. - 2. * f);
-                c = c.lerp(fade(0x27ff78, 0x857aff, j * 0.12 + t.max(0.) * 3.5).into(), ray);
-            }
-        } else if arena == Spires {
-            let band = (h - 0.4 * (a * 2.).sin()).abs();
-            let gas = 0.5 + 0.24 * (a * 13. + h * 30.).sin() + 0.24 * (a * 23. - h * 15.).cos();
-            c = c.lerp(fade(0x723aaa, 0x1465bf, gas).into(), gas * (-7. * band).exp());
-        }
         (dir * 370., c.to_array())
     };
-    if arena == Fjord {
-        grid(&mut sky, 960, levels.len(), |i, j| vertex(TAU * i as f32 / 960., levels[j]));
-    } else {
-        let mut prev: Vec<_> = levels.iter().map(|&h| vertex(0., h)).collect();
-        for i in 1..=192 {
-            let a = TAU * i as f32 / 192.;
-            let mut last = prev[0];
-            for (k, &h) in levels.iter().enumerate() {
-                let v = vertex(a, h);
-                if k > 0 {
-                    let corners = [last, prev[k - 1], v, prev[k]];
-                    sky.quad(corners.map(|p| p.0), Vec3::Y, corners.map(|p| p.1), 0);
-                }
-                last = prev[k];
-                prev[k] = v;
+    let mut prev: Vec<_> = levels.iter().map(|&h| vertex(0., h)).collect();
+    for i in 1..=192 {
+        let a = TAU * i as f32 / 192.;
+        let mut last = prev[0];
+        for (k, &h) in levels.iter().enumerate() {
+            let v = vertex(a, h);
+            if k > 0 {
+                let corners = [last, prev[k - 1], v, prev[k]];
+                sky.quad(corners.map(|p| p.0), Vec3::Y, corners.map(|p| p.1), 0);
             }
+            last = prev[k];
+            prev[k] = v;
         }
     }
     if night || arena == Breakwater {
@@ -466,10 +442,47 @@ fn skyline(m: &mut Batch, arena: Arena, deep: u32) {
     }
 }
 
+// Shear the curtains by absolute elevation. At any given height the
+// columns stay in angular order, even where the lower edge bends sharply.
+fn aurora() -> Mesh {
+    let mut mesh = Batch::default();
+    const HEIGHTS: [f32; 19] = [
+        -0.24, -0.13, -0.07, -0.035, -0.014, 0., 0.018, 0.038, 0.065, 0.1, 0.16, 0.23, 0.32, 0.43, 0.55, 0.7,
+        0.86, 1.05, 1.3,
+    ];
+    const N: usize = 1024;
+    for (phase, base, reach, strength, green, violet) in
+        [(2.4, 0.49, 0.43, 0.62, 0x17ffdd, 0x795bff), (0., 0.275, 0.54, 0.88, 0x04ff7d, 0xde3aff)]
+    {
+        // Every column shares the same color profile. Only the path of
+        // the ribbon varies around the sky.
+        let profile = HEIGHTS.map(|u| {
+            let core = (-((u - 0.045) / 0.07).powi(2)).exp();
+            let veil = if u < 0. { (u * 23.).exp() } else { (-u * 2.85).exp() };
+            let alpha = strength * (0.42 * core + 0.86 * veil) * (1. - (u - 0.7).max(0.) / 0.6);
+            let color = Vec4::from(fade(green, violet, ((u - 0.19) * 2.85).clamp(0., 1.)))
+                .lerp(tint(0xd5ff92, 1.).into(), core * 0.32);
+            color.with_w(alpha.clamp(0., 0.98)).to_array()
+        });
+        grid(&mut mesh, N, HEIGHTS.len(), |i, j| {
+            let a = TAU * (i % N) as f32 / N as f32;
+            let f = a * 3. + phase + 1.1 * (a * 2. + phase).sin();
+            let fold = 2. * f + 0.94 * (7. * a - phase).cos();
+            let edge = base + 0.118 * f.cos() + 0.052 * fold.sin();
+            let h = edge + reach * HEIGHTS[j] * (0.91 + 0.21 * (f + 1.2).sin());
+            let angle = a + h * (0.12 + 0.14 * (2. * a).cos());
+            let dir = radial(angle) * h.cos() + Vec3::Y * h.sin();
+            (dir * (322. - phase * 4.), profile[j])
+        });
+    }
+    mesh.finish()
+}
+
 // Stagger the banks in angular space so they keep their separation as the sky rotates.
 pub fn clouds(arena: Arena) -> Mesh {
     let (shade, light) = match arena {
-        Fjord | Caldera | Spires => return Batch::default().finish(),
+        Fjord => return aurora(),
+        Caldera | Spires => return Batch::default().finish(),
         Breakwater => (0xa95174, 0xffde9d),
         Highlands => (0x773f82, 0xffb3bc),
         Sunvault => (0xd39069, 0xfff5cc),
@@ -694,6 +707,17 @@ mod tests {
     use bevy::mesh::VertexAttributeValues;
 
     #[test]
+    fn aurora_curtains_never_fold_over_in_projection() {
+        let mesh = aurora();
+        let vertices = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+        let indices: Vec<_> = mesh.indices().unwrap().iter().collect();
+        for tri in indices.as_chunks::<3>().0 {
+            let [a, b, c] = tri.map(|i| Vec3::from(vertices[i]));
+            assert!((b - a).cross(c - a).dot(a) < 0., "aurora doubles back at {a:?}");
+        }
+    }
+
+    #[test]
     fn breakwater_airships_clear_the_shore_throughout_their_orbit() {
         let (_, ships) = build(Breakwater, crate::theme::theme(Breakwater).sky);
         let (shore, _) = crate::models::wonder::landscape(Breakwater);
@@ -728,7 +752,7 @@ mod tests {
             for (mesh, empty) in [
                 (fixed, arena == Caldera),
                 (moving, matches!(arena, Fjord | Caldera | Crags)),
-                (clouds(arena), matches!(arena, Fjord | Caldera | Spires)),
+                (clouds(arena), matches!(arena, Caldera | Spires)),
             ] {
                 let Some(VertexAttributeValues::Float32x3(vertices)) =
                     mesh.attribute(Mesh::ATTRIBUTE_POSITION)
