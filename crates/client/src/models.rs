@@ -555,31 +555,59 @@ pub mod wonder;
 pub fn ocean() -> Mesh {
     let mut m = Batch::default();
     let y = rift_arena::SEA_LEVEL;
-    let surface = |x: f32, z: f32| {
-        let swell = (0.24 * x + 0.32 * z).sin() + (x * 0.56 - z * 0.14).cos();
-        let k = (x * 0.07 + z * 0.11).cos() + swell * 0.45;
-        (vec3(x, y + 0.055 * swell, z), tint(if k > 0.6 { 0x159eb2 } else { 0x127897 }, 1. + k * 0.11))
+    // Keep fine sampling between ships. Stretch the outer rows to the horizon
+    // so the swells and the sunset reflection share a continuous surface.
+    let axis = |i: i32| {
+        let t = i as f32;
+        t * (1.45 + 0.00015 * t * t + 0.0024 * (t.abs() - 69.).max(0.).powi(2))
     };
-    for i in -60_i32..60 {
-        for j in -60_i32..60 {
-            let x = i as f32 * 3.;
-            let z = j as f32 * 3.;
-            let corners = [surface(x, z), surface(x, z + 3.), surface(x + 3., z + 3.), surface(x + 3., z)];
+    let surface = |i: i32, j: i32| {
+        let x = axis(i);
+        let z = axis(j);
+        let r = x.hypot(z);
+        let ripple = sky::sample(((i + 96) * 211 + j + 96) as u32);
+        let swell =
+            (0.27 * z + 0.06 * x + (x * 0.17).cos()).sin() + (z * 0.74 - 0.23 * x).cos() * 0.52 + ripple
+                - 0.5;
+        let wave = (1. - r / 240.).clamp(0., 1.);
+        let reef =
+            (0.5 + 0.2 * (0.115 * x + 0.06 * z).sin() + 0.15 * (0.09 * z - 0.05 * x).cos() + 0.09 * swell)
+                .clamp(0., 1.);
+        let hull = ((x.abs() - 23.).abs() * 0.075).max((z.abs() - 22.) * 0.09).clamp(0., 1.);
+        let water = Vec4::from(tint(0x144063, 1.)).lerp(tint(0x12bab3, 1.).into(), reef * reef * hull);
+        let distant = ((r - 105.) / 225.).clamp(0., 1.);
+        let water = water.lerp(tint(0x64547d, 1.).into(), distant);
+        let glint = ((-z - 22.) / 88.).clamp(0., 1.)
+            * (1. - (x + 0.15 * z + swell * 3.).abs() / (9. + r * 0.13)).max(0.);
+        let c = water.lerp(tint(0xff9a5c, 1.).into(), glint * (0.35 + 0.6 * ripple));
+        (vec3(x, y + 0.05 * swell * wave, z), c.to_array())
+    };
+    let mut row: Vec<_> = (-96..=96).map(|i| surface(i, -96)).collect();
+    for j in -95..=96 {
+        let mut left = surface(-96, j);
+        for i in -95..=96 {
+            let k = (i + 96) as usize;
+            let right = surface(i, j);
+            let corners = [row[k - 1], left, right, row[k]];
             m.quad(corners.map(|c| c.0), Vec3::Y, corners.map(|c| c.1), 0);
-            let n = (i * 127 + j * 433 + i * j * 37).rem_euclid(97);
-            if n < 9 {
-                let p = vec3(x, y + 0.13, z);
-                let len = 0.8 + n as f32 * 0.35;
-                m.quad(
-                    [p, p + Vec3::Z * 0.22, p + vec3(len, 0., 0.22), p + Vec3::X * len],
-                    Vec3::Y,
-                    [tint(if n < 2 { 0xd4fbfa } else { 0x5bc7cf }, 1.); 4],
-                    0,
-                );
-            }
+            row[k - 1] = left;
+            left = right;
         }
+        row[192] = left;
     }
-    m.cube(vec3(0., y - 0.7, 0.), vec3(1400., 1., 1400.), 0x127897);
+    for i in 0..1650 {
+        let x = (sky::sample(i + 11) - 0.5) * 330.;
+        let z = (sky::sample(i + 2021) - 0.5) * 345.;
+        let p = vec3(x, y + 0.115, z);
+        let len = 0.45 + sky::sample(i + 501) * 2.8;
+        let color = if z < -28. && (x + 0.15 * z).abs() < 17. { 0xffcc79 } else { 0x7ed2dc };
+        m.quad(
+            [p, p + Vec3::Z * 0.12, p + vec3(len, 0., 0.2), p + Vec3::X * len],
+            Vec3::Y,
+            [tint(color, 0.75); 4],
+            0,
+        );
+    }
     m.finish()
 }
 #[cfg(test)]

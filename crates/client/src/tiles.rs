@@ -353,12 +353,20 @@ impl Batch {
         vertices: impl Iterator<Item = (Vec3, [f32; 4])>,
         indices: impl Iterator<Item = u16>,
     ) {
+        self.mesh_with_normals(vertices.map(|(p, c)| (p, Vec3::Y, c)), indices);
+    }
+
+    pub fn mesh_with_normals(
+        &mut self,
+        vertices: impl Iterator<Item = (Vec3, Vec3, [f32; 4])>,
+        indices: impl Iterator<Item = u16>,
+    ) {
         debug_assert!(self.uvs.is_none());
         let base = self.positions.len() as u32;
-        for (point, shade) in vertices {
+        for (point, normal, shade) in vertices {
             self.positions.push(point.to_array());
             self.colors.push(shade);
-            self.normals.push(Vec3::Y.to_array());
+            self.normals.push(normal.to_array());
         }
         self.indices.extend(indices.map(|i| base + u32::from(i)));
     }

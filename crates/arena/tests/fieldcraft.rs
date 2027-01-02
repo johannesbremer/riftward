@@ -47,6 +47,25 @@ fn summit_temples_have_open_approaches_and_a_roof_over_each_flag() {
 }
 
 #[test]
+fn summit_arcades_shade_the_ring_and_leave_the_lane_open() {
+    let terrain = world::Terrain::on_map(Arena::Summit);
+    for side in [-1, 1] {
+        for flank in [-1, 1] {
+            let at = |x, y, z| terrain.get(ivec3(side * x, y, flank * z));
+            // The 45-degree section runs between columns at radii 49 and 58.
+            assert_eq!(at(126, 20, 35), Block::Fluted);
+            assert_eq!(at(132, 20, 41), Block::Fluted);
+            assert_eq!(at(129, 27, 38), Block::Tile);
+            assert_eq!(at(129, 15, 38), Block::Marble);
+            for y in 16..27 {
+                assert_eq!(at(129, y, 38), Block::Air);
+            }
+            assert_eq!(at(131, 16, 51), Block::Bark);
+        }
+    }
+}
+
+#[test]
 fn imported_resources_use_the_original_deposits() {
     for arena in [Arena::Highlands, Arena::Summit] {
         let w = world::Terrain::on_map(arena);

@@ -40,7 +40,8 @@ pub(super) fn build(w: &mut Terrain, team: Team) {
                 height = height.max(8 + (coast - 24).min(ramp).clamp(0, 4));
             }
             let bottom = (5 - edge / 2 + rough).clamp(1, height);
-            for y in bottom..=height {
+            // The tidewater cliffs meet the submerged moraine inside the overhang.
+            for y in if edge > 3 { 0 } else { bottom }..=height {
                 let block = if y == height && !channel {
                     Turf
                 } else if y < 5 || (y + x / 4 + z / 5).rem_euclid(11) < 2 {

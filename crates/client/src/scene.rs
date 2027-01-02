@@ -15,11 +15,43 @@ use rift_arena::{
 };
 use std::collections::BTreeMap;
 
+const CLOUD_SHADER: Handle<Shader> = bevy::asset::uuid_handle!("88791541-f85b-48fc-8053-0c817c61fdfa");
+const CLOUD_MATERIAL: Handle<CloudMaterial> =
+    bevy::asset::uuid_handle!("1af1fcdb-0c17-4b6c-9369-602f2f25d1f6");
+
+#[derive(Asset, TypePath, bevy::render::render_resource::AsBindGroup, Clone)]
+struct CloudMaterial {
+    #[uniform(0)]
+    sun: Vec4,
+}
+
+impl Material for CloudMaterial {
+    fn fragment_shader() -> bevy::shader::ShaderRef {
+        CLOUD_SHADER.into()
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+    fn depth_bias(&self) -> f32 {
+        -2000.
+    }
+}
+
+pub fn cloud_plugin(app: &mut App) {
+    app.add_plugins(MaterialPlugin::<CloudMaterial>::default());
+    bevy::asset::load_internal_asset!(app, CLOUD_SHADER, "summit_cloud.wgsl", Shader::from_wgsl);
+    app.world_mut()
+        .resource_mut::<Assets<CloudMaterial>>()
+        .insert(CLOUD_MATERIAL.id(), CloudMaterial { sun: models::sky::summit_sun().extend(0.) })
+        .unwrap();
+}
+
 #[derive(Component)]
 pub struct View;
 
 #[derive(Component)]
 pub struct Sky {
+    airships: bool,
     moving: bool,
 }
 
@@ -34,7 +66,7 @@ pub struct Stage {
     arena: Option<rift_arena::Arena>,
     outlands: Handle<Mesh>,
     mist: Handle<Mesh>,
-    accents: models::wonder::Accents,
+    statue_clouds: Entity,
     ocean: Entity,
     chunks: BTreeMap<(i32, i32), Vec<Entity>>,
     pilots: Handle<Mesh>,
@@ -123,14 +155,14 @@ pub fn init(
     commands.spawn((
         Mesh3d(drift.clone()),
         MeshMaterial3d(sky_paint.clone()),
-        Sky { moving: true },
+        Sky { moving: true, airships: true },
         NotShadowCaster,
         NoFrustumCulling,
     ));
     commands.spawn((
         Mesh3d(sky.clone()),
         MeshMaterial3d(sky_paint),
-        Sky { moving: false },
+        Sky { moving: false, airships: false },
         NotShadowCaster,
         NoFrustumCulling,
     ));
@@ -156,11 +188,19 @@ pub fn init(
     commands.spawn((
         Mesh3d(clouds.clone()),
         MeshMaterial3d(veil.clone()),
-        Sky { moving: true },
+        Sky { moving: true, airships: false },
         NotShadowCaster,
         NoFrustumCulling,
     ));
     commands.spawn((Mesh3d(mist.clone()), MeshMaterial3d(veil), NoFrustumCulling, NotShadowCaster));
+    let statue_clouds = commands
+        .spawn((
+            Mesh3d(meshes.add(models::wonder::statue_clouds())),
+            MeshMaterial3d(CLOUD_MATERIAL),
+            Visibility::Hidden,
+            NotShadowCaster,
+        ))
+        .id();
     let ocean = commands
         .spawn((
             Mesh3d(meshes.add(models::ocean())),
@@ -198,7 +238,7 @@ pub fn init(
         arena: None,
         outlands,
         mist,
-        accents: default(),
+        statue_clouds,
         ocean,
         chunks: BTreeMap::new(),
         pilots,
@@ -257,8 +297,12 @@ pub fn rebuild(
         } else {
             Visibility::Hidden
         });
-        let (outlands, mist, accents) = models::wonder::landscape(arena);
-        stage.accents = accents;
+        let (outlands, mist) = models::wonder::landscape(arena);
+        commands.entity(stage.statue_clouds).insert(if arena == Summit {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
         meshes.insert(stage.outlands.id(), outlands).unwrap();
         meshes.insert(stage.mist.id(), mist).unwrap();
     }
@@ -363,8 +407,16 @@ pub fn camera(
         lens.fov += (f32::to_radians(fov) - lens.fov) * (1. - (-dt * 14.).exp());
     }
     for (mut sky, layer) in &mut skies {
-        sky.scale = Vec3::splat(if large { 4.5 } else { 1. });
-        sky.translation = transform.translation;
+        // Breakwater's ships circle the lake inside the watershed.
+        let lake = layer.airships && arena == rift_arena::Arena::Breakwater;
+        sky.scale = Vec3::splat(if lake {
+            0.82
+        } else if large {
+            4.5
+        } else {
+            1.
+        });
+        sky.translation = if lake { Vec3::ZERO } else { transform.translation };
         if layer.moving {
             let yaw = if arena == rift_arena::Arena::Summit { 0.07 * (t * 0.09).sin() } else { t * 0.012 };
             sky.rotation = Quat::from_rotation_y(yaw);
@@ -534,7 +586,7 @@ pub fn draw(
     if g.film_camera.is_none() {
         models::hands(&mut hands, &g);
     }
-    stage.accents.animate(&mut fx, g.game.state.arena, t);
+    models::wonder::birds(&mut fx, g.game.state.arena, t);
     models::wonder::wildlife(&mut fx, g.game.state.arena, t);
     models::sky::weather(&mut fx, g.game.state.arena, camera.translation, t);
     if g.film_camera.is_none() {

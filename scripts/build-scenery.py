@@ -171,12 +171,6 @@ def turrets():
     return [(91, -84, 7), (91, 84, 7), (175, 0, 16)]
 
 
-def perimeter():
-    for a in range(0, 360, 15):
-        t = radians(a)
-        yield (round(91 + 50 * cos(t)), round(50 * sin(t)))
-
-
 def temple(x, y, z):
     # Leave the outer rim of the island visible around the marble court.
     box(x, y + 1, z, 8, 25, 8, AIR)
@@ -811,23 +805,77 @@ def summit_court():
         disk(u, 22, v, 2, MARBLE)
         disk(u, 23, v, 1.5, PATINA)
 
+    # Four separate porticoes keep the bridge axes open to the sky.
+    for u in range(-23, 24):
+        for v in range(-23, 24):
+            r = hypot(u, v)
+            if min(abs(u), abs(v)) < 2 or not 15 <= r <= 23:
+                continue
+            put(x + u, 24, v, MARBLE)
+            put(x + u, 25, v, COPPER if abs(r - 19) > 3 else PATINA)
+            if abs(r - 19) < 2:
+                put(x + u, 26, v, PATINA)
+
+
+def summit_arcade():
+    # Keep the middle of the sloping ring road free. The cutouts at the
+    # western end expose both gun platforms and the stairs up to them.
+    for u in range(-61, 62):
+        for v in range(-61, 62):
+            r = hypot(u, v)
+            if not 46 <= r <= 61 or abs(u) < 10 or abs(v) < (23 if u < 0 else 10):
+                continue
+            x = 91 + u
+            edge = min(r - 46, 61 - r)
+            put(x, 27, v, MARBLE if edge < 3 else TILE)
+            put(x, 28, v, COPPER if edge < 1 else PATINA)
+            if edge >= 2:
+                put(x, 29, v, PATINA)
+            if edge >= 5:
+                put(x, 30, v, COPPER if edge > 7 else PATINA)
+
+    for side in (-1, 1):
+        for angle in range(15, 151, 15):
+            if angle == 90:
+                continue
+            a = radians(angle)
+            # Piers set into the inner and outer lips of the road.
+            y = 14 if angle <= 30 else 10 if 75 <= angle <= 105 else 12
+            for radius in (49, 58):
+                x, z = 91 + round(radius * cos(a)), side * round(radius * sin(a))
+                for j in range(5, y):
+                    disk(x, j, z, 2 if j < y - 2 else 3, SLATE)
+                disk(x, y, z, 3, MARBLE)
+                disk(x, y + 1, z, 2, PATINA)
+                tower(x, y + 2, z, 1.5, 23 - y, FLUTED)
+                disk(x, 25, z, 2, COPPER)
+                disk(x, 26, z, 2.5, MARBLE)
+                put(x, 30, z, LAMP)
+
+        # Project scalloped planting terraces beyond the outer cornice.
+        for angle, y, height in [
+            (23, 14, 26), (52, 12, 31), (68, 11, 23),
+            (112, 11, 26), (137, 12, 32), (151, 11, 22),
+        ]:
+            a = radians(angle)
+            x, z = 91 + round(65 * cos(a)), side * round(65 * sin(a))
+            for j in range(5):
+                disk(x, y - 5 + j, z, 3 + j, SLATE if j < 4 else COPPER)
+            disk(x, y, z, 7, MARBLE)
+            disk(x, y, z, 5, TURF)
+            disk(x, y, z, 4, SOIL)
+            box(x, y + 1, z, 1, height // 2, 1, BARK)
+            for j in range(height - 6):
+                t = j / (height - 7)
+                radius = 0.6 + 3.6 * (1 - t) ** 0.6 + (j % 4) * 0.26
+                disk(x, y + 7 + j, z, radius, LEAF)
+
 
 def summit():
     summit_court()
+    summit_arcade()
     for x, z, y in turrets():
         temple(x, y, z)
-    for i, (x, z) in enumerate(perimeter()):
-        if i % 6 == 0:
-            continue
-        post(x, z, 9, 11, FLUTED)
-        if i % 3 == 0:
-            ball(x, 21, z, 2, 2, 2, PATINA)
-        if i % 6 < 5:
-            u, v = list(perimeter())[i + 1]
-            line((x, 21, z), (u, 21, v), MARBLE, 1)
-    for x, z in [(57, 37), (110, -47), (124, 39), (62, -41), (138, -17), (47, 18)]:
-        box(x, 10, z, 0, 14, 0, BARK)
-        ball(x, 24, z, 2, 9, 2, LEAF)
     for u in [-1, 1]:
         for v in range(-3, 4):
             box(91 + v, 1, 48 * u, 0, 11, 0, WATER)

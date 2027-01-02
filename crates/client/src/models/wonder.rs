@@ -4,18 +4,14 @@ use bevy::prelude::*;
 use rift_arena::Arena::{self, *};
 use std::f32::consts::{PI, TAU};
 
+mod breakwater;
+mod fjord;
 mod olympus;
+pub use olympus::statue_clouds;
 
 fn disc(p: &mut Part, y: f32, r: f32, h: f32, c: u32) {
     for i in 0..4 {
         p.turn(Vec3::Y * y, vec3(2. * r, h, 0.83 * r), Quat::from_rotation_y(i as f32 * PI / 4.), c);
-    }
-}
-
-fn loop_of(p: &mut Part, center: Vec3, r: f32, w: f32, col: u32) {
-    for i in 0..24 {
-        let rot = Quat::from_rotation_z(i as f32 * TAU / 24.);
-        p.turn(center + rot * Vec3::Y * r, vec3(r * 0.28, w, w), rot, col);
     }
 }
 
@@ -31,77 +27,6 @@ fn mushroom(p: &mut Part, col: u32) {
     }
     for x in [-1.4, 1.4] {
         p.add(vec3(x, 11.55, 0.), vec3(1.2, 0.4, 1.2), PALE);
-    }
-}
-
-fn teacup(p: &mut Part) {
-    disc(p, 0.3, 8., 0.6, PALE);
-    disc(p, 1., 3., 1., GOLD);
-    let mut cup = p.child(vec3(-0.7, 2., 0.), Quat::from_rotation_z(0.21), 1.);
-    for i in 0..5 {
-        disc(&mut cup, i as f32 * 1.28, 3.6 + 0.69 * i as f32, 1.3, if i == 3 { 0xc43561 } else { 0xffeddb });
-    }
-    loop_of(&mut cup, vec3(7., 3., 0.), 2.5, 1., GOLD);
-    disc(&mut cup, 6., 6.6, 0.5, GOLD);
-    disc(&mut cup, 6.3, 6., 0.22, 0x99374a);
-    for i in -2..=2 {
-        let x = i as f32 * 2.3;
-        cup.turn(vec3(x, 4., (38. - x * x).sqrt()), Vec3::splat(1.25), Quat::from_rotation_z(PI / 4.), GOLD);
-    }
-}
-
-fn clock(p: &mut Part) {
-    let c = Vec3::Y * 8.;
-    loop_of(p, c, 7.3, 1.2, GOLD);
-    loop_of(p, c, 6.45, 0.6, 0x88fbff);
-    loop_of(p, c + Vec3::Y * 9.3, 1.6, 0.7, GOLD);
-    for i in 0..12 {
-        let q = Quat::from_rotation_z(i as f32 * TAU / 12.);
-        p.turn(c + q * Vec3::Y * 5.55, vec3(0.55, 1.4, 0.55), q, PALE);
-    }
-    disc(&mut p.child(c - Vec3::Z * 0.4, Quat::from_rotation_x(PI / 2.), 1.), 0., 6.55, 0.5, 0x211c4f);
-    for j in 0..15 {
-        let y = 19.5 + j as f32 * 1.6;
-        let x = (j as f32 * 0.33).sin() * 1.5;
-        let mut link = p.child(vec3(x, y, 0.), Quat::from_rotation_y((j % 2) as f32 * PI * 0.42), 1.);
-        for side in [-1., 1.] {
-            link.add(vec3(side * 0.62, 0., 0.), vec3(0.27, 2., 0.27), GOLD);
-            link.add(vec3(0., side * 0.94, 0.), vec3(1.4, 0.27, 0.27), GOLD);
-        }
-    }
-    p.add(c, Vec3::splat(1.45), 0xff6fa9);
-}
-
-fn hourglass(p: &mut Part) {
-    for s in [-1., 1.] {
-        disc(p, 9. + s * 8., 6., 1.7, GOLD);
-        disc(p, 9. + s * 6.9, 5., 0.6, 0x913741);
-        for j in 0..5 {
-            let r = 0.6 + j as f32 * 0.86;
-            p.add(
-                Vec3::Y * (9. + s * (1. + j as f32 * 1.3)),
-                vec3(r * 2., 1.31, r * 2.),
-                if s > 0. && j > 2 { 0x8ddfdd } else { 0xffe389 },
-            );
-        }
-        for z in [-4., 4.] {
-            p.add(vec3(s * 4.5, 9., z), vec3(0.85, 15., 0.85), 0x973b39);
-        }
-    }
-    p.add(Vec3::Y * 9., vec3(0.4, 2., 0.4), PALE);
-}
-
-fn card(p: &mut Part) {
-    p.add(Vec3::Y * 8., vec3(11., 16., 1.3), 0x661532);
-    for s in [-1., 1.] {
-        p.add(vec3(0., 8., s * 0.7), vec3(10., 15., 0.3), PALE);
-        p.add(vec3(3.6 * s, 8. + s * 5.8, s), Vec3::splat(1.4), 0xc22040);
-    }
-    for (j, w) in [1., 3., 5., 7., 7.].into_iter().enumerate() {
-        p.add(Vec3::Y * (5.5 + j as f32), vec3(w, 1., 2.), 0xdb2144);
-    }
-    for s in [-1., 1.] {
-        p.add(vec3(s * 2., 10.5, 0.), vec3(2., 1., 2.), 0xdb2144);
     }
 }
 
@@ -145,30 +70,6 @@ fn garden(p: &mut Part, arena: Arena, seed: u32, main: bool) {
         }
         return;
     }
-    if main && matches!(arena, Spires | Caldera) {
-        let tilt = Quat::from_rotation_z(sample(seed + 711) * 0.84 - 0.42);
-        let mut relic = p.child(Vec3::Y * 3., tilt, 1.);
-        if arena == Spires {
-            clock(&mut relic);
-        } else {
-            card(&mut relic);
-        }
-        return;
-    }
-    if main && arena == Highlands {
-        teacup(p);
-        // Tea pours down past the saucer into a trail of suspended drops.
-        for i in 0..18 {
-            let t = i as f32;
-            let w = 1.2 - t * 0.058;
-            p.add(
-                vec3(-8.1 - 0.38 * t.min(4.), 6.2 - t, 0.),
-                vec3(w, if i < 11 { 1.1 } else { w }, w),
-                0xff8a66,
-            );
-        }
-        return;
-    }
     let radius = if main { 9. } else { 5. };
     for j in 0..6 {
         let r = radius * (1. - j as f32 * 0.15);
@@ -192,15 +93,9 @@ fn garden(p: &mut Part, arena: Arena, seed: u32, main: bool) {
         olympus::grove(p);
         return;
     }
-    if main && arena != Fjord {
-        match arena {
-            Sunvault => hourglass(p),
-            Crags => {
-                mushroom(&mut p.child(vec3(-2., 0., 0.), Quat::from_rotation_z(0.14), 1.52), accent);
-                mushroom(&mut p.child(vec3(4., 0., 3.), Quat::from_rotation_z(-0.2), 0.8), 0x9146cf);
-            }
-            _ => unreachable!(),
-        }
+    if main && arena == Crags {
+        mushroom(&mut p.child(vec3(-2., 0., 0.), Quat::from_rotation_z(0.14), 1.52), accent);
+        mushroom(&mut p.child(vec3(4., 0., 3.), Quat::from_rotation_z(-0.2), 0.8), 0x9146cf);
     } else {
         // Guardians and their satellite gardens share a palette, not a silhouette.
         for j in 0..5 {
@@ -266,39 +161,21 @@ fn festoon(m: &mut Batch, start: Vec3, end: Vec3, accent: u32) {
     }
 }
 
-#[derive(Default)]
-pub struct Accents(Vec<(Vec3, Quat, f32)>);
-
-impl Accents {
-    pub fn animate(&self, mesh: &mut Batch, arena: Arena, time: f32) {
-        for &(pos, facing, scale) in &self.0 {
-            let mut p = Part::new(mesh, pos, facing, scale);
-            if arena == Spires {
-                for (a, l) in [(0.8 - time * 0.045, 4.), (-1.3 - time * 0.54, 5.6)] {
-                    let q = Quat::from_rotation_z(a);
-                    p.turn(vec3(0., 8., 0.5) + q * Vec3::Y * l * 0.5, vec3(0.6, l, 0.5), q, GOLD);
-                }
-            } else {
-                for i in 0..22 {
-                    let t = (time * 0.28 + i as f32 / 22.).fract();
-                    let a = t * 7. + time * 0.7;
-                    let r = (1. - t) * 0.82;
-                    p.add(vec3(a.sin() * 1.7 + t * 3., 9. + t * 11., a.cos()), Vec3::splat(r), 0xffcfde);
-                }
-            }
-        }
-    }
-}
-
-pub fn landscape(arena: Arena) -> (Mesh, Mesh, Accents) {
-    let mut accents = Accents::default();
+pub fn landscape(arena: Arena) -> (Mesh, Mesh) {
     let mut stone = Batch::default();
     let mut mist = Batch::default();
     let b = arena.bounds().as_vec3();
     let (_, base, accent, fog) = palette(arena);
     let sea = arena == Breakwater;
+    if arena == Fjord {
+        fjord::landscape(&mut stone, &mut mist);
+        return (stone.finish(), mist.finish());
+    }
+    if sea {
+        breakwater::landscape(&mut stone, &mut mist);
+    }
     if arena == Summit {
-        olympus::landscape(&mut stone, &mut mist);
+        olympus::landscape(&mut stone);
     }
     let height = match arena {
         Highlands => 32.,
@@ -315,13 +192,16 @@ pub fn landscape(arena: Arena) -> (Mesh, Mesh, Accents) {
         for i in 0..count {
             let seed = 100 * edge as u32 + i + 31;
             let main = arena != Summit && if edge < 2 { i == count / 4 } else { sea && i == count / 2 };
-            let key = edge < 2 && i == count - 1 - count / 4 && !main && !sea && arena != Summit;
-            let x = if arena == Spires && (main || key) {
-                // Keep the clock and key clear of the planets down both lanes.
-                if main { -24. } else { 24. }
-            } else {
-                (i as f32 + 0.5) * 2. * extent / count as f32 - extent
+            let x = match (arena, edge) {
+                // Leave the wreck and lighthouse shoals clear.
+                (Breakwater, 0) => -8.,
+                (Breakwater, 3) => 20.,
+                _ => (i as f32 + 0.5) * 2. * extent / count as f32 - extent,
             };
+            if main && matches!(arena, Spires | Caldera | Highlands) || (sea && !main) {
+                previous = None;
+                continue;
+            }
             let y = if sea {
                 height
             } else if arena == Summit {
@@ -341,15 +221,7 @@ pub fn landscape(arena: Arena) -> (Mesh, Mesh, Accents) {
             let pos = normal * (limit + depth) + along * x + Vec3::Y * y;
             let scale = if main { 1.24 + sample(seed + 87) * 0.62 } else { 0.6 + sample(seed + 46) * 0.42 };
             let facing = Quat::from_rotation_y((-normal.x).atan2(-normal.z) + sample(seed + 43) * 0.6 - 0.3);
-            if main && matches!(arena, Spires | Highlands) {
-                let (local, angle) = if arena == Spires {
-                    (Vec3::Y * 3., sample(seed + 711) * 0.84 - 0.42)
-                } else {
-                    (Vec3::ZERO, 0.)
-                };
-                accents.0.push((pos + local * scale, facing * Quat::from_rotation_z(angle), scale));
-            }
-            if !key && !sea && arena != Summit && (!main || matches!(arena, Crags | Fjord | Sunvault)) {
+            if !sea && arena != Summit {
                 if let Some(start) = previous.take() {
                     festoon(&mut stone, start, pos, accent);
                 } else {
@@ -358,17 +230,7 @@ pub fn landscape(arena: Arena) -> (Mesh, Mesh, Accents) {
             } else {
                 previous = None;
             }
-            if key {
-                let mut relic =
-                    Part::new(&mut stone, pos + Vec3::Y * 16., facing * Quat::from_rotation_z(0.6), 1.35);
-                loop_of(&mut relic, Vec3::Y * 6., 3.8, 1.4, GOLD);
-                relic.add(Vec3::NEG_Y * 4., vec3(1.35, 13., 1.35), GOLD);
-                for y in [-7., -10.] {
-                    relic.add(vec3(1.8, y, 0.), vec3(3.6, 1.4, 1.35), GOLD);
-                }
-            } else if !sea || main {
-                garden(&mut Part::new(&mut stone, pos, facing, scale), arena, seed, main);
-            }
+            garden(&mut Part::new(&mut stone, pos, facing, scale), arena, seed, main);
             haze(
                 &mut mist,
                 pos - normal * 9. - Vec3::Y * if sea { 0. } else { 9. },
@@ -408,7 +270,58 @@ pub fn landscape(arena: Arena) -> (Mesh, Mesh, Accents) {
             );
         }
     }
-    (stone.finish(), mist.finish(), accents)
+    let mesh = if sea { breakwater::finish(stone) } else { stone.finish() };
+    (mesh, mist.finish())
+}
+
+pub fn birds(mesh: &mut Batch, arena: Arena, time: f32) {
+    if !matches!(arena, Crags | Breakwater | Summit) {
+        return;
+    }
+    let b = arena.bounds().as_vec3();
+    for (flock, count, period) in [(0., 7, 126.), (1., 5, 159.)] {
+        let phase = time * TAU / period + flock * 2.8 - 0.62;
+        let orbit = |a: f32| {
+            let r = 1. + 0.13 * (3. * a + flock).sin() + 0.06 * (5. * a).cos();
+            vec3(
+                (b.x * 0.69 + 52.) * r * a.cos(),
+                b.y + 46. + 19. * flock + 10. * (2. * a).sin() + 5. * (5. * a).cos(),
+                (b.z * 0.74 + 64.) * r * a.sin(),
+            )
+        };
+        let direction = orbit(phase + 0.01) - orbit(phase - 0.01);
+        let heading = Quat::from_rotation_y((-direction.z).atan2(direction.x))
+            * Quat::from_rotation_z(direction.y.atan2(direction.xz().length()));
+        for i in 0..count {
+            let seed = i + 17 * flock as u32;
+            let rank = i as f32 - (count - 1) as f32 * 0.5;
+            let drift = time * 0.38 + sample(seed + 11) * TAU;
+            let offset = vec3(
+                -rank.abs() * 5. + drift.sin() * 1.6,
+                drift.cos() * 1.7 + 2. * sample(seed + 39),
+                rank * 6.2 + (drift * 0.73).sin(),
+            );
+            let bank = Quat::from_rotation_x(0.17 + 0.13 * (phase * 3.).sin() + 0.07 * drift.sin());
+            let mut bird = Part::new(
+                mesh,
+                orbit(phase) + heading * offset,
+                heading * bank,
+                0.68 + 0.22 * sample(seed + 6),
+            );
+            let beat = time * (4.8 + sample(seed + 9) * 1.3) + sample(seed + 2) * TAU;
+            let stroke = (0.72 + 0.55 * (drift * 1.8).cos()).min(1.);
+            bird.add(Vec3::ZERO, vec3(2., 0.34, 0.42), INK);
+            bird.add(vec3(0.92, 0.14, 0.), vec3(0.55, 0.37, 0.37), INK);
+            bird.add(vec3(-1., 0., 0.), vec3(0.63, 0.12, 0.79), INK);
+            for side in [-1., 1.] {
+                let wing = Quat::from_rotation_x(side * (beat.sin() * stroke * 0.74 - 0.16));
+                let tip = Quat::from_rotation_x(side * ((beat - 0.76).sin() * stroke * 0.95 + 0.18));
+                let elbow = wing * vec3(0., 0., side * 1.8);
+                bird.turn(elbow * 0.5, vec3(0.96, 0.17, 1.8), wing, INK);
+                bird.turn(elbow + tip * vec3(-0.19, 0., side * 0.73), vec3(0.59, 0.13, 1.46), tip, INK);
+            }
+        }
+    }
 }
 
 pub fn wildlife(mesh: &mut Batch, arena: Arena, time: f32) {
@@ -484,20 +397,39 @@ mod tests {
             panic!("missing geometry")
         };
         let b = arena.bounds().as_vec3();
-        for &[x, _, z] in vertices {
-            assert!(x.abs() > b.x || z.abs() > b.z, "{arena:?} at {x},{z}");
+        for &[x, y, z] in vertices {
+            assert!((arena == Fjord && y < 0.) || x.abs() > b.x || z.abs() > b.z, "{arena:?} at {x},{z}");
+        }
+    }
+
+    #[test]
+    fn flocks_circle_above_build_height_and_beat_their_wings() {
+        for arena in [Crags, Breakwater, Summit] {
+            let flock = |time| {
+                let mut mesh = Batch::default();
+                birds(&mut mesh, arena, time);
+                let mesh = mesh.finish();
+                let vertices = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+                assert!(vertices.iter().all(|v| v[1] > arena.bounds().y as f32 + 20.));
+                // First bird's body and wing tip, independent of world translation.
+                let body = Vec3::from(vertices[0]);
+                (body, Vec3::from(vertices[4 * 24]) - body)
+            };
+            let (start, wing) = flock(0.);
+            assert!(wing.distance(flock(0.35).1) > 0.3);
+            assert!(start.xz().dot(flock(63.).0.xz()) < 0.);
         }
     }
 
     #[test]
     fn landmarks_and_creatures_leave_all_build_lanes_clear() {
         for arena in Arena::ALL {
-            let (landmarks, _, accents) = landscape(arena);
+            let (landmarks, _) = landscape(arena);
             outside(arena, landmarks);
             for tick in 0..16 {
                 let mut mesh = Batch::default();
                 wildlife(&mut mesh, arena, tick as f32 * 3.1);
-                accents.animate(&mut mesh, arena, tick as f32 * 3.1);
+
                 outside(arena, mesh.finish());
             }
         }

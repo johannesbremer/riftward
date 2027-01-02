@@ -15,6 +15,12 @@ fn fade(a: u32, b: u32, t: f32) -> [f32; 4] {
     Vec4::from(tint(a, 1.)).lerp(tint(b, 1.).into(), t.clamp(0., 1.)).to_array()
 }
 
+const SUMMIT_SUN: (f32, f32, f32, u32) = (-0.9, 0.39, 22., 0xffffdf);
+
+pub fn summit_sun() -> Vec3 {
+    (radial(SUMMIT_SUN.0) + Vec3::Y * SUMMIT_SUN.1).normalize()
+}
+
 pub fn build(arena: Arena, palette: [u32; 4]) -> (Mesh, Mesh) {
     let mut sky = Batch::default();
     let mut wind = Batch::default();
@@ -27,14 +33,14 @@ pub fn build(arena: Arena, palette: [u32; 4]) -> (Mesh, Mesh) {
         Caldera => (-0.35, 0.32, 30., 0xff9a32),
         Spires => (-0.56, 0.30, 55., 0xe9a6ff),
         Highlands => (-0.36, 0.28, 32., 0xffedc4),
-        Summit => (-0.9, 0.39, 22., 0xffffdf),
+        Summit => SUMMIT_SUN,
     };
     let sun = (radial(azimuth) + Vec3::Y * elevation).normalize();
     let night = matches!(arena, Fjord | Spires | Highlands);
     let mid = match arena {
-        Breakwater => 0xa65277,
+        Breakwater => 0xa34670,
         Caldera => 0x862d45,
-        Fjord => 0x29427c,
+        Fjord => 0x223a85,
         Highlands => 0x663e80,
         Spires => 0x241857,
         Sunvault => 0x60b1ca,
@@ -53,7 +59,13 @@ pub fn build(arena: Arena, palette: [u32; 4]) -> (Mesh, Mesh) {
     ];
     // Evaluate the halo on a denser grid near the horizon.
     let mut levels = vec![-FRAC_PI_2, -0.74, -0.24];
-    levels.extend((-6..=32).map(|i| i as f32 / 40.));
+    if arena == Fjord {
+        // Resolve the narrow lower fringe of each aurora curtain.
+        levels.extend([-0.15, -0.035, 0., 0.035]);
+        levels.extend((9..=160).map(|i| i as f32 / 200.));
+    } else {
+        levels.extend((-6..=32).map(|i| i as f32 / 40.));
+    }
     levels.push(FRAC_PI_2);
     let vertex = |a: f32, h: f32| {
         let dir = radial(a) * h.cos() + Vec3::Y * h.sin();
@@ -68,8 +80,9 @@ pub fn build(arena: Arena, palette: [u32; 4]) -> (Mesh, Mesh) {
             for j in [0., 1.] {
                 let edge = 0.19 + j * 0.21 + 0.078 * (a * 5. + j).sin() + 0.038 * (a * 11.).cos();
                 let t = h - edge;
-                let ray = (0.78 + 0.14 * (a * 49.).sin() + 0.08 * (a * 79.).cos())
-                    * (1. - (t.abs() * if t < 0. { 27. } else { 3.6 })).max(0.);
+                let width = if t < 0. { 0.045 } else { 0.28 };
+                let f = (1. - t.abs() / width).max(0.);
+                let ray = (0.78 + 0.14 * (a * 49.).sin() + 0.08 * (a * 79.).cos()) * f * f * (3. - 2. * f);
                 c = c.lerp(fade(0x27ff78, 0x857aff, j * 0.12 + t.max(0.) * 3.5).into(), ray);
             }
         } else if arena == Spires {
@@ -79,18 +92,22 @@ pub fn build(arena: Arena, palette: [u32; 4]) -> (Mesh, Mesh) {
         }
         (dir * 370., c.to_array())
     };
-    let mut prev: Vec<_> = levels.iter().map(|&h| vertex(0., h)).collect();
-    for i in 1..=192 {
-        let a = TAU * i as f32 / 192.;
-        let mut last = prev[0];
-        for (k, &h) in levels.iter().enumerate() {
-            let v = vertex(a, h);
-            if k > 0 {
-                let corners = [last, prev[k - 1], v, prev[k]];
-                sky.quad(corners.map(|p| p.0), Vec3::Y, corners.map(|p| p.1), 0);
+    if arena == Fjord {
+        grid(&mut sky, 960, levels.len(), |i, j| vertex(TAU * i as f32 / 960., levels[j]));
+    } else {
+        let mut prev: Vec<_> = levels.iter().map(|&h| vertex(0., h)).collect();
+        for i in 1..=192 {
+            let a = TAU * i as f32 / 192.;
+            let mut last = prev[0];
+            for (k, &h) in levels.iter().enumerate() {
+                let v = vertex(a, h);
+                if k > 0 {
+                    let corners = [last, prev[k - 1], v, prev[k]];
+                    sky.quad(corners.map(|p| p.0), Vec3::Y, corners.map(|p| p.1), 0);
+                }
+                last = prev[k];
+                prev[k] = v;
             }
-            last = prev[k];
-            prev[k] = v;
         }
     }
     if night || arena == Breakwater {
@@ -116,7 +133,9 @@ pub fn build(arena: Arena, palette: [u32; 4]) -> (Mesh, Mesh) {
     orb(&mut sky, arena, sun, radius, light);
     if arena == Spires {
         moons(&mut sky);
-    } else {
+    } else if arena == Fjord {
+        fjord_range(&mut sky);
+    } else if arena != Breakwater {
         skyline(&mut sky, arena, deep);
     }
     match arena {
@@ -128,28 +147,6 @@ pub fn build(arena: Arena, palette: [u32; 4]) -> (Mesh, Mesh) {
         Highlands => lanterns(&mut wind),
         Spires => debris(&mut wind),
         _ => (),
-    }
-    if matches!(arena, Crags | Summit | Breakwater) {
-        for j in 0..5 {
-            let a = 1.24 * j as f32 - 0.52;
-            let mut flock = Part::new(
-                &mut wind,
-                radial(a) * 139. + Vec3::Y * (24. + sample(j) * 20.),
-                Quat::from_rotation_y(-a),
-                1.,
-            );
-            for i in -3i32..=3 {
-                let p = vec3(i.abs() as f32 * 2., sample((i + 4) as u32) * 2., i as f32 * 3.4);
-                for side in [-1., 1.] {
-                    flock.turn(
-                        p + Vec3::Z * side * 0.52,
-                        vec3(0.5, 0.22, 1.25),
-                        Quat::from_rotation_x(side * (0.25 + 0.38 * sample((i + 9) as u32))),
-                        0x263552,
-                    );
-                }
-            }
-        }
     }
     if arena == Summit {
         islands(&mut wind);
@@ -284,16 +281,67 @@ fn orb(m: &mut Batch, arena: Arena, dir: Vec3, r: f32, light: u32) {
     }
 }
 
+// Keep indices local to each strip and share the boundary column.
+fn grid(
+    mesh: &mut Batch,
+    columns: usize,
+    rows: usize,
+    vertex: impl Fn(usize, usize) -> (Vec3, [f32; 4]) + Copy,
+) {
+    let width = u16::MAX as usize / rows - 1;
+    for start in (0..columns).step_by(width) {
+        let count = width.min(columns - start);
+        let vertices = (start..=start + count).flat_map(|i| (0..rows).map(move |j| vertex(i, j)));
+        let indices = (0..count).flat_map(|i| {
+            (0..rows - 1).flat_map(move |j| {
+                let a = (i * rows + j) as u16;
+                let b = a + rows as u16;
+                [a, b, a + 1, b, b + 1, a + 1]
+            })
+        });
+        mesh.unlit_mesh(vertices, indices);
+    }
+}
+
+// Use the same ice, snow and skylight on both sides of the world/sky boundary.
+pub(super) fn fjord_light(surface: Vec4, normal: Vec3, grain: f32) -> Vec4 {
+    let light = normal.dot(vec3(-0.54, 0.71, -0.45)).max(0.);
+    surface * (vec4(0.23, 0.36, 0.51, 1.) + Vec4::splat(light * 0.69 + grain * 0.12))
+}
+
+// Polar samples of Mapzen Terrain Tiles (elevation-tiles-prod/skadi).
+// Global GMTED2010 and SRTM data courtesy of USGS.
+fn fjord_range(mesh: &mut Batch) {
+    const N: usize = 640;
+    const ROWS: usize = 72;
+    const DATA: &[u8; N * ROWS] = include_bytes!("../../../../assets/relief/S50W074.bin");
+    let position = |i: usize, j: usize| {
+        let t = j as f32 / (ROWS - 1) as f32;
+        let h = DATA[i % N * ROWS + j] as f32 / 255.;
+        let rise = (1. - t * 5.).max(0.).powi(2);
+        let y = (h * 164. - 17.) * (1. - rise) - 145. * rise;
+        radial(TAU * (i % N) as f32 / N as f32) * (149. + 182. * t) + Vec3::Y * y
+    };
+    grid(mesh, N, ROWS, |i, j| {
+        let p = position(i, j);
+        let across = position(i + 1, j) - position(i + N - 1, j);
+        let away = position(i, (j + 1).min(ROWS - 1)) - position(i, j.saturating_sub(1));
+        let normal = across.cross(away).normalize();
+        let grain = sample((i % N * ROWS + j) as u32) - 0.5;
+        let snow = (p.y - 25.) * 0.015 + (normal.y - 0.18) * 1.48 + grain * 0.46;
+        let surface = Vec4::from(fade(0x89b4d5, 0xf6fbff, snow));
+        (p, fjord_light(surface, normal, grain).with_w(1.).to_array())
+    });
+}
+
 // Two stepped silhouettes. Fade the feet of each ridge into a common
 // mist colour, even when the camera is looking almost straight down.
 fn skyline(m: &mut Batch, arena: Arena, deep: u32) {
     let (near, far, peak, mist) = match arena {
         Highlands => (0x412255, 0x98567b, 0x54284d, 0xaf638b),
         Summit => (0x7188bd, 0xb6b8dc, 0xfff8ea, 0xffead5),
-        Fjord => (0x152650, 0x345483, 0x99dbfc, 0x306699),
         Caldera => (0x46152c, 0x9c3541, 0xff8829, 0xf0491e),
         Crags => (0x125859, 0x56a595, 0x72b74a, 0x66b79e),
-        Breakwater => (0x693455, 0xc9666a, 0x7d465c, 0xffae76),
         _ => (0xbb5e39, 0xe49755, 0xffdc81, 0xfca559),
     };
     let n = 720;
@@ -303,7 +351,6 @@ fn skyline(m: &mut Batch, arena: Arena, deep: u32) {
         let count = match arena {
             Sunvault => 11,
             Caldera => 14,
-            Breakwater => 19,
             _ => 32,
         } + layer * 5;
         let peaks: Vec<_> = (0..count)
@@ -313,9 +360,7 @@ fn skyline(m: &mut Batch, arena: Arena, deep: u32) {
                 let k = sample(seed + 451);
                 let height = match arena {
                     Summit => 2. + k.powi(3) * 40. + 38. * a.sin().abs().powi(10),
-                    Fjord => 25. + k * 52.,
                     Highlands | Crags => 16. + k * k * 53.,
-                    Breakwater => k * 19. - 2.,
                     Caldera if i % 3 == 0 => 49. + k * 22.,
                     _ => 10. + k * 29.,
                 } - layer as f32 * 16.;
@@ -334,7 +379,6 @@ fn skyline(m: &mut Batch, arena: Arena, deep: u32) {
                 let slope = match arena {
                     Highlands | Crags => 0.26 * x + (x - 10.).max(0.) * 4.,
                     Caldera => (x - 5.).max(0.) * (0.86 + 0.24 * (angle * 31.).sin()),
-                    Breakwater => x * 0.55,
                     Sunvault => (x / 3.).floor() * 2.7,
                     _ => x * 1.29,
                 };
@@ -343,7 +387,6 @@ fn skyline(m: &mut Batch, arena: Arena, deep: u32) {
                     face = dx;
                     cap = match arena {
                         Summit => (9. + height * 0.22 - slope * 0.55).max(0.),
-                        Fjord if height > 32. => (height * 0.32 - slope * 0.42).max(0.),
                         Highlands | Crags => 5.,
                         Caldera if height > 38. && x < 6. => 2.,
                         Sunvault if x < 4. => 3.,
@@ -353,7 +396,7 @@ fn skyline(m: &mut Batch, arena: Arena, deep: u32) {
             }
             let noise = sample(i + 21);
             if arena != Sunvault {
-                top += noise * if arena == Fjord { 5. } else { 2. };
+                top += noise * 2.;
             }
             top = top.round();
             let shade = if face > 0. { 0.75 } else { 1. };
@@ -361,11 +404,6 @@ fn skyline(m: &mut Batch, arena: Arena, deep: u32) {
                 let p = |angle, y| radial(angle) * d + Vec3::Y * y;
                 m.quad([p(a, lo), p(b, lo), p(b, hi), p(a, hi)], Vec3::Y, [c1, c1, c2, c2], 0);
             };
-            if arena == Breakwater {
-                // Extend the coastline into the sea fog below the horizon.
-                panel(m, -24., top.max(-23.), tint(mist, 1.), tint(paint, shade));
-                continue;
-            }
             let base = tint(mist, 1.);
             let waterfall = arena == Crags && face.abs() < 1.8 && top > 18.;
             let rock = if waterfall { tint(0xa6fafa, 0.62 + noise * 0.38) } else { tint(paint, shade) };
@@ -660,7 +698,7 @@ mod tests {
             let span = (bounds * vec3(2., 1., 2.)).length();
             for (mesh, empty) in [
                 (fixed, false),
-                (moving, matches!(arena, Fjord | Caldera)),
+                (moving, matches!(arena, Fjord | Caldera | Crags)),
                 (clouds(arena), matches!(arena, Fjord | Caldera | Spires)),
             ] {
                 let Some(VertexAttributeValues::Float32x3(vertices)) =
