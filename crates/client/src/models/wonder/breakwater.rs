@@ -1,4 +1,5 @@
 use super::*;
+use crate::models::sky;
 use bevy::mesh::VertexAttributeValues;
 use rift_arena::SEA_LEVEL;
 
@@ -19,7 +20,7 @@ fn skerry(p: &mut Part, seed: u32, height: f32, radius: f32) {
             let at = center + Vec3::Y * h * 0.86;
             mound(p.mesh, at, vec3(width * 0.72, h * 0.2, width * 0.76), k, 0x515e3c);
             if height > 20. && sample(k + 34) > 0.42 {
-                fir(p.mesh, at + Vec3::Y * h * 0.16, k);
+                fir(p.mesh, at + Vec3::Y * h * 0.16, k, tint(0x515e3c, 1.));
             }
         }
         if d > 0.8 {
@@ -131,6 +132,20 @@ fn grade(ports: &[Port; 4], mut pos: Vec3) -> (Vec3, bool) {
 }
 
 // A broken second skyline appears in the passes along the four inlets.
+// Widen the existing inlet for the width of both decks and the solar disc.
+// Both terrain layers must leave the same sightline open.
+fn sunrise_pass(a: f32, radius: f32) -> f32 {
+    let cross = (a - sky::BREAKWATER_AZIMUTH).abs() * 0.5;
+    let offset = 2. * cross.sin().abs() * radius;
+    ease((offset - 54. - 0.12 * radius) / (0.25 * radius))
+}
+
+fn morning_light(n: Vec3) -> f32 {
+    let a = sky::BREAKWATER_AZIMUTH;
+    let sun = vec3(a.cos(), 0.28, a.sin()).normalize();
+    0.37 + 0.14 * n.y + 1.85 * n.dot(sun).max(0.).powi(2)
+}
+
 fn watershed(stone: &mut Batch) {
     const N: usize = 512;
     const ROWS: usize = 17;
@@ -143,7 +158,7 @@ fn watershed(stone: &mut Batch) {
             + 0.075 * (47. * a - 4. * t).sin()
             + 0.035 * (117. * a).cos();
         let h = (t * PI).sin() * (182. + 185. * folds + 10. * sample((i % N * ROWS + j) as u32));
-        vec3(a.cos() * r, h - 15., a.sin() * r)
+        vec3(a.cos() * r, h * sunrise_pass(a, r) - 15., a.sin() * r)
     };
     let vertices = (0..N).flat_map(|i| {
         (0..ROWS).map(move |j| {
@@ -151,9 +166,9 @@ fn watershed(stone: &mut Batch) {
             let across = at(i + 1, j) - at(i + N - 1, j);
             let along = at(i, (j + 1).min(ROWS - 1)) - at(i, j.saturating_sub(1));
             let n = across.cross(along).normalize_or_zero();
-            let face = Vec4::from(tint(0x916378, 0.84 + 0.33 * n.dot(vec3(0.42, 0.65, -0.63))));
-            let mist = 0.35 + 0.47 * ease((160. - p.y) / 160.);
-            (p, face.lerp(tint(0xffad89, 1.).into(), mist).to_array())
+            let face = Vec4::from(tint(0x90675c, morning_light(n)));
+            let mist = 0.13 + 0.58 * ease((160. - p.y) / 160.);
+            (p, face.lerp(tint(0xffbb78, 1.).into(), mist).to_array())
         })
     });
     let indices = (0..N).flat_map(|i| {
@@ -168,13 +183,21 @@ fn watershed(stone: &mut Batch) {
 
 // Staggered whorls of boughs catch the low western light. Each whorl
 // overlaps the one below it, with dark recesses between the branch tips.
-fn fir(stone: &mut Batch, pos: Vec3, seed: u32) {
-    let h = 5. + 14. * sample(seed + 706);
+fn fir(stone: &mut Batch, pos: Vec3, seed: u32, ground: [f32; 4]) {
+    let distance = pos.xz().length();
+    let far = ease((distance - 105.) / 82.);
+    let h = (5. + 14. * sample(seed + 706)) * (1. - 0.58 * far);
     let r = h * (0.13 + 0.1 * sample(seed + 47));
     let lean = vec3(sample(seed + 4) - 0.5, 0., sample(seed + 13) - 0.5) * h * 0.19;
-    let color = [0x28604e, 0x366954, 0x497144, 0x245552, 0x214949][seed as usize % 5];
-    let shade = |v| tint(color, v);
-    let near = pos.xz().length() < 187.;
+    let color = [0x25372f, 0x343d30, 0x45472e, 0x243633, 0x202c2e][seed as usize % 5];
+    let sun = Vec2::from_angle(sky::BREAKWATER_AZIMUTH);
+    let exposure = 0.18 + 0.82 * ease(-pos.xz().normalize_or_zero().dot(sun));
+    let shade = |value, light: f32| {
+        let needles = Vec4::from(tint(color, value));
+        let lit = needles + vec4(0.19, 0.085, 0.013, 0.) * light * exposure;
+        lit.lerp(ground.into(), 0.68 * far).to_array()
+    };
+    let near = distance < 187.;
     let tiers = if near { 7 } else { 4 };
     let sides = if near { 16 } else { 10 };
     let mut vertices = Vec::with_capacity((tiers * (sides + 1)) as usize);
@@ -184,19 +207,19 @@ fn fir(stone: &mut Batch, pos: Vec3, seed: u32) {
     }
     for j in 0..tiers {
         let t = j as f32 / tiers as f32;
-        let base = pos + lean * t + Vec3::Y * (h * (0.13 + 0.83 * t) - if near { 0. } else { 1.8 });
+        let base = pos + lean * t + Vec3::Y * (h * (0.13 + 0.83 * t) - 0.12 * h * far);
         let top = base + Vec3::Y * h * (0.47 - 0.27 * t);
         let id = vertices.len() as u16;
-        vertices.push((top, shade(0.52 + t * 0.81)));
+        vertices.push((top, shade(0.52 + t * 0.81, t.powi(3))));
         for i in 0..sides {
             let k = seed + j * 71 + i;
             let a = seed as f32 + 2.4 * j as f32 + TAU * i as f32 / sides as f32;
             let tip = i % 2 == 0;
             let span = r * (1. - t * 0.84) * (0.82 + 0.47 * sample(k)) * if tip { 1. } else { 0.56 };
             let y = h * (0.08 * sample(k + 37) - if tip { 0.05 } else { 0. });
-            let light =
-                (0.55 + 0.43 * t - a.sin() * 0.32 + 0.28 * sample(k + 41)) * if tip { 1. } else { 0.47 };
-            vertices.push((base + vec3(span * a.cos(), y, span * a.sin()), shade(light)));
+            let light = (0.55 + 0.43 * t + 0.28 * sample(k + 41)) * if tip { 1. } else { 0.47 };
+            let direct = Vec2::from_angle(a).dot(sun).max(0.).powi(3) * t * light;
+            vertices.push((base + vec3(span * a.cos(), y, span * a.sin()), shade(light, direct)));
             faces.extend([id + 1 + i as u16, id, id + 1 + ((i + 1) % sides) as u16]);
         }
     }
@@ -232,11 +255,12 @@ fn coastline(stone: &mut Batch, mist: &mut Batch, ports: &[Port; 4]) {
     const N: usize = 768;
     const ROWS: usize = 84;
     let mut grid = Vec::with_capacity(N * ROWS);
+    let mut groves = Vec::new();
     for i in 0..N {
         let a = TAU * i as f32 / N as f32;
         let radius = bank(a);
         let ray = vec3(a.cos(), 0., a.sin());
-        if i % 35 == 0 {
+        if i % 35 == 0 && sunrise_pass(a, radius) > 0. {
             haze(mist, ray * (radius + 17.) + Vec3::Y * 23., 97., 30., 0xffbda2);
         }
         for j in 0..ROWS {
@@ -265,7 +289,9 @@ fn coastline(stone: &mut Batch, mist: &mut Batch, ports: &[Port; 4]) {
             // Let the ridge descend behind its crest instead of terminating
             // in a vertical cut where the last samples reach the sky.
             let slope = ((j as f32 - 62.) / 21.).clamp(0., 1.);
-            let (pos, planted) = grade(ports, p + Vec3::Y * (SEA_LEVEL + h * (1. - slope) - slope * 8.));
+            let pass = sunrise_pass(a, radius + back);
+            let height = (h * (1. - slope) - slope * 8.).lerp(-4., 1. - pass);
+            let (pos, planted) = grade(ports, p + Vec3::Y * (SEA_LEVEL + height));
             grid.push(pos);
             if !planted || pos.y < SEA_LEVEL {
                 continue;
@@ -273,19 +299,9 @@ fn coastline(stone: &mut Batch, mist: &mut Batch, ports: &[Port; 4]) {
             let grove = folds + 0.42 * (p.x * 0.17 - p.z * 0.11).sin();
             if (4..34).contains(&j)
                 && h < back * 1.1 + 4.
-                && sample(seed + 811) < (0.15 + 0.19 * grove) * (1. - rise * 0.7)
+                && sample(seed + 811) < (0.24 + 0.39 * grove) * (1. - rise * 0.7)
             {
-                fir(stone, pos, seed);
-            }
-            if (3..17).contains(&j) && sample(seed + 167) < 0.14 + 0.13 * grove {
-                let w = 1.6 + sample(seed + 419) * 3.;
-                mound(
-                    stone,
-                    pos,
-                    vec3(w, w * 0.66, w),
-                    seed,
-                    [0x485d36, 0x657432, 0x495737, 0x344f39][seed as usize % 4],
-                );
+                groves.push(grid.len() - 1);
             }
             if j == 2 && sample(seed + 417) > 0.48 {
                 let w = 0.8 + sample(seed + 41) * 2.7;
@@ -303,12 +319,13 @@ fn coastline(stone: &mut Batch, mist: &mut Batch, ports: &[Port; 4]) {
             }
         }
     }
-    let vertices = grid.iter().enumerate().map(|(k, &p)| {
+    let terrain = |k: usize| {
+        let p = grid[k];
         let j = k % ROWS;
         let along = grid[(k + ROWS) % grid.len()] - grid[(k + grid.len() - ROWS) % grid.len()];
         let depth = grid[k + usize::from(j + 1 < ROWS)] - grid[k - usize::from(j > 0)];
         let n = along.cross(depth).normalize_or_zero();
-        let k_light = 0.73 + 0.47 * n.dot(vec3(0.42, 0.65, -0.63)) + sample(k as u32) * 0.09;
+        let k_light = morning_light(n) + sample(k as u32) * 0.09;
         let height = p.y - SEA_LEVEL;
         let patch =
             (p.x * 0.063 + p.z * 0.085).sin() + 0.57 * (p.z * 0.25 - p.x * 0.13).cos() + sample(k as u32)
@@ -317,13 +334,36 @@ fn coastline(stone: &mut Batch, mist: &mut Batch, ports: &[Port; 4]) {
         let forest = ease((height + patch * 4.) / 13.) * (1. - ease((height + patch * 14. - 18.) / 44.));
         let low = Vec4::from(tint(0x75814b, k_light)).lerp(tint(0x264939, k_light).into(), forest);
         let scree = Vec4::from(tint(0x66505b, k_light))
-            .lerp(tint(0xa07670, k_light).into(), ease((height - 34.) / 50.));
+            .lerp(tint(0xa17a5b, k_light).into(), ease((height - 34.) / 50.));
         let land = low.lerp(scree, rock.max(ease((height + patch * 12. - 22.) / 48.)));
         let wet = Vec4::from(tint(0x376564, k_light))
             .lerp(tint(0xb09a71, k_light).into(), ease((height + 0.5) * 1.3));
         let color = wet.lerp(land, ease((height + patch * 0.94) / 3.2));
-        (p, color.to_array())
-    });
+        (color.to_array(), n.y)
+    };
+    // Place small stands within each grassy triangle. Inherit the slope's
+    // lighting so distant crowns merge into the same layer as their roots.
+    for k in groves {
+        let (ground, up) = terrain(k);
+        if up < 0.69 {
+            continue;
+        }
+        let p = grid[k];
+        if k % ROWS < 17 && up > 0.8 {
+            let seed = k as u32;
+            let w = 0.9 + sample(seed + 419) * 1.65;
+            mound(stone, p, vec3(w, w * 0.56, w), seed, 0x485438);
+        }
+        let along = grid[(k + ROWS) % grid.len()] - p;
+        let inland = grid[k + 1] - p;
+        for i in 0..3 {
+            let seed = k as u32 + i * 73001;
+            let u = (i as f32 + sample(seed + 7)) / 3.;
+            let v = (1. - u) * sample(seed + 21);
+            fir(stone, p + along * u + inland * v, seed, ground);
+        }
+    }
+    let vertices = grid.iter().enumerate().map(|(k, &p)| (p, terrain(k).0));
     let indices = (0..N).flat_map(|i| {
         (0..ROWS - 1).flat_map(move |j| {
             let a = (i * ROWS + j) as u16;
@@ -389,7 +429,7 @@ fn headland(stone: &mut Batch, ports: &[Port; 4], base: Vec3, extent: Vec3, yaw:
                 );
             }
             if j > 2 && j < 9 && sample(seed + i * 14 + j) > 0.76 {
-                fir(stone, p, seed + i * 79 + j);
+                fir(stone, p, seed + i * 79 + j, colors[0]);
             }
         }
     }
@@ -543,11 +583,22 @@ pub(super) fn finish(stone: Batch) -> Mesh {
         unreachable!("Batch stores linear RGBA colors")
     };
     let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
-    let amber = Vec4::from(tint(0xffab79, 1.));
+    let amber = Vec4::from(tint(0xffb560, 1.));
+    let sun = Vec2::from_angle(sky::BREAKWATER_AZIMUTH);
     for (&[x, y, z], color) in points.iter().zip(&mut colors) {
         let distance = vec2(x, z).length();
-        let haze = 0.48 * ease((distance - 78.) / 245.) * (1. - 0.78 * ease((y - SEA_LEVEL) / 145.));
-        *color = Vec4::from(*color).lerp(amber, haze).to_array();
+
+        let alignment = vec2(x, z).normalize_or_zero().dot(sun);
+        let ridge = ease((distance - 125.) / 130.) * ease((y - SEA_LEVEL) / 42.);
+        let shadow = ridge * ease(alignment);
+        let gold = ridge * ease(-alignment);
+        // A shared layer of valley haze lifts the darks progressively,
+        // without tinting individual trees separately from their hillside.
+        let depth = ease((distance - 94.) / 254.);
+        let low = 1. - 0.94 * ease((y - SEA_LEVEL) / 137.);
+        let haze = depth * low * (0.37 + 0.22 * ease(alignment));
+        let cast = Vec4::ONE - shadow * vec4(0.86, 0.8, 0.54, 0.) + gold * vec4(0.62, 0.41, 0.03, 0.);
+        *color = (Vec4::from(*color) * cast).lerp(amber, haze).to_array();
     }
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
     mesh
@@ -596,7 +647,7 @@ pub(super) fn landscape(stone: &mut Batch, mist: &mut Batch) {
             mound(arch.mesh, foot + Vec3::Y * h * 0.31, vec3(3.2, h * 0.7, 3.), k, 0x684d50);
             mound(arch.mesh, foot + Vec3::Y * h, vec3(3., 2.6, 3.), k, 0x56633b);
             if sample(k) > 0.57 {
-                fir(arch.mesh, foot + Vec3::Y * (h + 1.), k);
+                fir(arch.mesh, foot + Vec3::Y * (h + 1.), k, tint(0x56633b, 1.));
             }
         }
     }
@@ -625,7 +676,7 @@ pub(super) fn landscape(stone: &mut Batch, mist: &mut Batch) {
         );
     }
     // A wreck on the shoals, listing towards the outer reef.
-    let mut reef = Part::new(stone, sea(-38., 114.), Quat::from_rotation_y(0.53), 1.);
+    let mut reef = Part::new(stone, sea(-55., 114.), Quat::from_rotation_y(0.53), 1.);
     skerry(&mut reef, 221, 12., 15.);
     let mut wreck = reef.child(vec3(15., 0., -7.), Quat::from_rotation_z(-0.49), 1.);
     for j in 0..7 {
@@ -637,10 +688,32 @@ pub(super) fn landscape(stone: &mut Batch, mist: &mut Batch) {
         );
     }
     wreck.add(Vec3::Y * 15., vec3(0.93, 24., 0.93), 0x472d3c);
-    wreck.add(Vec3::Y * 21., vec3(17., 0.68, 0.68), 0x472d3c);
-    for i in 0..12 {
-        let len = 2. + sample(i + 901) * 6.;
-        wreck.add(vec3(i as f32 - 5.5, 21. - len * 0.5, -0.5), vec3(1., len, 0.23), 0xd39676);
+    wreck.add(vec3(0., 21., -0.5), vec3(17., 0.68, 0.68), 0x472d3c);
+    // Keep the entire canvas forward of the mast, even at the slack hem.
+    let point = |i: i32, j: i32| {
+        let u = i as f32 / 8. - 1.;
+        let v = j as f32 / 12.;
+        let bow = (PI * v).sin() * (2.1 - u * u);
+        let fold = (u * 12. + v * 1.7).sin();
+        let local = vec3(u * (7.5 - v), 21. - v * (9.5 + u * u), -0.63 - bow * (1. + 0.11 * fold));
+        (wreck.pos + wreck.rot * local, 0.84 + 0.15 * fold + 0.1 * v)
+    };
+    for i in 0..16 {
+        for j in 0..12 {
+            let paint = match j {
+                1 | 9 => 0xfff1c8,
+                11 => 0x16385c,
+                _ => 0x079eb9,
+            };
+            let panel = [point(i, j), point(i + 1, j), point(i + 1, j + 1), point(i, j + 1)];
+            let mut corners = panel.map(|(p, _)| p);
+            let mut colors = panel.map(|(_, k)| tint(paint, k));
+            let normal = wreck.rot * Vec3::NEG_Z;
+            wreck.mesh.quad(corners, normal, colors, 0);
+            corners.reverse();
+            colors.reverse();
+            wreck.mesh.quad(corners, -normal, colors, 0);
+        }
     }
     for i in 0..96 {
         let z = -78. - sample(i + 21) * 98.;

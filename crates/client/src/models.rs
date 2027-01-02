@@ -556,14 +556,14 @@ pub fn ocean() -> Mesh {
     let mut m = Batch::default();
     let y = rift_arena::SEA_LEVEL;
     // Keep fine sampling between ships. Stretch the outer rows to the horizon
-    // so the swells and the sunset reflection share a continuous surface.
+    // so the swells and the sunrise reflection share a continuous surface.
     let axis = |i: i32| {
         let t = i as f32;
         t * (1.45 + 0.00015 * t * t + 0.0024 * (t.abs() - 69.).max(0.).powi(2))
     };
     let surface = |i: i32, j: i32| {
         let x = axis(i);
-        let z = axis(j);
+        let z = axis(j) - 3.95 * (-j as f32 - 81.).max(0.).powi(2);
         let r = x.hypot(z);
         let ripple = sky::sample(((i + 96) * 211 + j + 96) as u32);
         let swell =
@@ -579,7 +579,11 @@ pub fn ocean() -> Mesh {
         let water = water.lerp(tint(0x64547d, 1.).into(), distant);
         let glint = ((-z - 22.) / 88.).clamp(0., 1.)
             * (1. - (x + 0.15 * z + swell * 3.).abs() / (9. + r * 0.13)).max(0.);
-        let c = water.lerp(tint(0xff9a5c, 1.).into(), glint * (0.35 + 0.6 * ripple));
+        let reflection = Vec4::from(tint(0xff7632, 1.)).lerp(tint(0xffea8c, 1.).into(), glint * ripple);
+        let lake = water.lerp(reflection, glint * (0.49 + 0.51 * ripple));
+        // Fade into the eye-level ocean beyond the last headland.
+        let offshore = ((-z - 710.) / 550.).clamp(0., 1.);
+        let c = lake.with_w(1. - offshore * offshore * (3. - 2. * offshore));
         (vec3(x, y + 0.05 * swell * wave, z), c.to_array())
     };
     let mut row: Vec<_> = (-96..=96).map(|i| surface(i, -96)).collect();

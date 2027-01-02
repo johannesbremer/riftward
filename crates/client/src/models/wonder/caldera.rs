@@ -41,7 +41,14 @@ fn lake(mesh: &mut Batch) {
                 let bank = (p.abs() - vec2(61., 0.)).length() - 38.;
                 let shore = (1. - (p / vec2(166., 114.)).length()) * 120.;
                 let crust = (1. - (shore.min(bank) + 3. * grain + 5. * current) / 13.).clamp(0., 1.);
-                let heat = (0.88 + 1.9 * melt + 0.51 * grain + 2.4 * crack + 3.35 * fold
+                // Keep a molten pool where each fall breaks through the crust.
+                let mut impact = 0_f32;
+                for &(x, z, r) in &VENTS {
+                    if r > 1. {
+                        impact = impact.max(1. - p.distance_squared(vec2(x, z)) / (3. * r).powi(2));
+                    }
+                }
+                let heat = (0.88 + 4.8 * impact + 1.9 * melt + 0.51 * grain + 2.4 * crack + 3.35 * fold
                     - crust * (1.7 - 0.9 * crack))
                     .clamp(0., 5.999);
                 let j = heat as usize;
@@ -62,6 +69,10 @@ fn lake(mesh: &mut Batch) {
 }
 
 fn column(mesh: &mut Batch, pos: Vec3, radius: f32, height: f32, seed: u32) {
+    // Leave room for the splash fan, including the flared column foot.
+    if VENTS.iter().any(|&(x, z, r)| r > 1. && pos.xz().distance(vec2(x, z)) < 2.5 * r + 1.6 * radius) {
+        return;
+    }
     let light = 0.58 + 0.45 * sample(seed + 233);
     let corner = |i: u32| {
         let n = seed * 7 + i % 6;
@@ -263,11 +274,11 @@ fn cavern(stone: &mut Batch) {
         }
     }
     bridges(stone);
-    for i in 0..152 {
+    for i in 0..42 {
         let key = 8192 + i * 11;
         let a = TAU * sample(key);
         let p = vec2(a.cos(), a.sin()) * SPAN * (0.94 * sample(key + 1).sqrt());
-        let length = (9. + sample(key + 2).powi(4) * 64.).min(roof(p) - 82.);
+        let length = (8. + sample(key + 2).powi(4) * 38.).min(roof(p) - 82.);
         stalactite(stone, p, length, key, false);
     }
 }
@@ -307,16 +318,16 @@ fn stalactite(stone: &mut Batch, p: Vec2, length: f32, seed: u32, hot: bool) -> 
 
 // All molten streams fall outside the rectangular build area.
 const VENTS: [(f32, f32, f32); 14] = [
-    (-118., -83., 3.7),
+    (-121., -60., 3.7),
     (-81., -57., 0.38),
-    (-18., -139., 5.2),
-    (-8., -140., 1.4),
+    (-19., -102., 5.2),
+    (3., -102., 1.4),
     (12., -54., 0.29),
     (69., -69., 0.44),
-    (92., -103., 2.6),
+    (88., -57., 2.6),
     (136., 16., 0.44),
     (67., 59., 0.36),
-    (81., 125., 3.2),
+    (15., 122., 3.2),
     (-42., 55., 0.43),
     (-84., 73., 0.48),
     (-144., 9., 2.2),
@@ -329,7 +340,7 @@ fn vent(i: usize) -> (Vec2, f32, f32) {
     let length = if r > 1. {
         roof(p) - (33. + sample(409 + i as u32) * 49.)
     } else {
-        31. + sample(409 + i as u32) * 32.
+        23. + sample(409 + i as u32) * 22.
     };
     (p, length, r)
 }
@@ -339,30 +350,39 @@ pub(super) fn drips(mesh: &mut Batch, time: f32) {
         let (p, len, r) = vent(i);
         let top = roof(p) - len;
         let seed = i as u32 * 157;
-        let flow = r > 0.65;
-        for j in 0..if flow { 18 } else { 5 } {
-            let phase = (time * (0.21 + 0.08 * sample(seed)) + sample(seed + j + 13)).fract();
-            let y = top - (top - LAKE) * phase * phase;
-            let w = (0.24 + 0.29 * sample(seed + j + 1)) * r.max(0.9);
-            let a = TAU * sample(seed + j + 24);
-            let d = vec2(a.cos(), a.sin()) * r * if flow { 0.92 } else { 0.37 };
-            let pos = vec3(p.x + d.x, y, p.y + d.y);
-            mesh.cube(
-                pos,
-                vec3(w, w + phase * if flow { 5. } else { 3.2 }, w),
-                if j % 3 == 0 { CORE } else { MAGMA },
-            );
+        // Only isolated stalactites shed individual drops.
+        if r < 1. {
+            for j in 0..5 {
+                let phase = (time * (0.21 + 0.08 * sample(seed + j)) + sample(seed + j + 13)).fract();
+                let y = top - (top - LAKE) * phase * phase;
+                let w = 0.12 + 0.11 * sample(seed + j + 1);
+                droplet(mesh, vec3(p.x, y, p.y), w, w + phase * 0.85);
+            }
         }
         for j in 0..12 {
             let t = (time * (0.77 + sample(seed + j)) + sample(seed + j + 127)).fract();
             let a = j as f32 * 2.4;
             let d = (r + 3.) * t;
-            mesh.cube(
-                vec3(p.x + d * a.cos(), LAKE + 0.6 + 12. * t * (1. - t) * r, p.y + d * a.sin()),
-                Vec3::splat(0.35 * (1. - t)),
-                CORE,
-            );
+            let pos = vec3(p.x + d * a.cos(), LAKE + 0.6 + 12. * t * (1. - t) * r, p.y + d * a.sin());
+            droplet(mesh, pos, 0.19 * (1. - t), 0.33 * (1. - t));
         }
+    }
+}
+
+fn droplet(mesh: &mut Batch, pos: Vec3, w: f32, h: f32) {
+    let rim = |i: u32| {
+        let a = TAU * (i % 5) as f32 / 5.;
+        pos + vec3(a.cos(), 0., a.sin()) * w
+    };
+    let hot = tint(CORE, 1.);
+    let edge = tint(MAGMA, 1.);
+    for i in 0..5 {
+        mesh.quad(
+            [rim(i), pos + Vec3::Y * h, rim(i + 1), pos - Vec3::Y * h * 0.6],
+            Vec3::Y,
+            [hot, edge, hot, edge],
+            0,
+        );
     }
 }
 
@@ -375,42 +395,55 @@ fn falls(stone: &mut Batch) {
         }
         let tip = vec3(p.x, roof(p) - len, p.y);
         let outward = tip.with_y(0.).normalize();
-        ridge(stone, 390 + i as u32, |t| {
-            let center = tip + outward * (t * 175.) + Vec3::Y * (7. + 40. * t);
-            (center, 1. + 36. * t.max(0.).sqrt() + 3. * (t * 15.).sin())
+        // Start the overhang in front of the stream and bury the entire
+        // first ring of lava inside it. The root extends through the wall.
+        let side = outward.cross(Vec3::Y);
+        let seed = 390 + i as u32;
+        ridge(stone, seed, |t| {
+            let depth = t * (215. + 5. * r) - 5. * r;
+            let cap = ((depth + 5. * r) / (4. * r)).clamp(0., 1.).sqrt();
+            let center = tip + outward * depth + Vec3::Y * (9. + 0.19 * depth) + side * (t * 13.).sin() * 4.;
+            (center, cap * (3.4 * r + 28. * t + 2. * (t * 22.).sin()))
         });
-        // A broad lip narrows as the stream accelerates. Separate strands
-        // spread again at the impact point.
-        for k in 0..15 {
-            let a = TAU * k as f32 / 15.;
-            let dir = vec3(a.cos(), 0., a.sin());
-            let tangent = dir.cross(Vec3::Y);
-            let seed = i as u32 * 31 + k;
-            let strand = |j: u32| {
-                let t = j as f32 / 32.;
-                let spread = 0.46 + 0.7 * (-t * 9.).exp() + 0.48 * t.powi(6);
-                let separation = sample(seed) * t * 0.88;
-                let drift = 0.14 * (t * 12. + a).sin() + 0.19 * sample(seed * 53 + j);
-                let center = tip.with_y((tip.y + 8.).lerp(LAKE, t)) + dir * r * (spread + separation + drift);
-                let half = tangent * r * (0.17 + 0.21 * spread + 0.1 * sample(seed + j));
-                let heat = (0.17 + 0.62 * sample(seed + 9) + 0.23 * sample(seed * 32 + j)).min(1.);
-                let color = Vec4::from(tint(0xee2408, 1.)).lerp(tint(CORE, 1.).into(), heat.powi(3));
-                (center - half, center + half, color.to_array())
-            };
-            for j in 0..32 {
-                let (a, b, c) = strand(j);
-                let (d, e, f) = strand(j + 1);
-                stone.quad([a, b, e, d], dir, [c, c, f, f], 0);
-            }
+        // Flank the opening with uneven basalt shoulders framing the falls.
+        for sign in [-1., 1.] {
+            ridge(stone, seed + if sign < 0. { 21 } else { 42 }, |t| {
+                let depth = r * (-2. + 14. * t);
+                let center = tip
+                    + outward * depth
+                    + side * sign * r * (2.6 + 1.8 * t)
+                    + Vec3::Y * r * (0.5 + sign * 0.6 + 3. * t);
+                (center, r * (1.7 + t) * (t * 5.).clamp(0., 1.).sqrt() * (1. - t * t))
+            });
         }
-        stone.cube(tip.with_y((tip.y + LAKE) * 0.5), vec3(r, tip.y - LAKE, r), MAGMA);
+        // Shared rings make a continuous surface from the lip to the pool.
+        // Alpha marks the flow for the opaque basalt shader.
+        const N: u16 = 32;
+        let vertices = (0..N * (N + 1)).map(|k| {
+            let t = (k / N) as f32 / N as f32;
+            let a = TAU * (k % N) as f32 / N as f32;
+            let dir = vec3(a.cos(), 0., a.sin());
+            let spread = 0.58 + 0.64 * (-t * 9.).exp() + 0.86 * t.powi(6);
+            let rib = 0.09 * (a * 5. + t * 7.).sin() + 0.065 * (a * 9. - t * 4.).cos();
+            let center = tip.with_y((tip.y + 8.).lerp(LAKE, t));
+            (center + dir * r * (spread + rib), [1., 0.22, 0.01, 0.])
+        });
+        let indices = (0..N * N).flat_map(|k| {
+            let next = k / N * N + (k + 1) % N;
+            [k, next, k + N, k + N, next, next + N]
+        });
+        stone.unlit_mesh(vertices, indices);
     }
 }
 
 pub(super) fn landscape(stone: &mut Batch) {
     lake(stone);
-    cavern(stone);
+    rocks(stone);
     falls(stone);
+}
+
+fn rocks(stone: &mut Batch) {
+    cavern(stone);
     // Foundations taper into talus at the waterline, below the build floor.
     for side in [-1., 1.] {
         let center = vec3(side * 61., LAKE, 0.);
@@ -468,6 +501,32 @@ pub(super) fn landscape(stone: &mut Batch) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lavafalls_have_clear_channels() {
+        let mut batch = Batch::default();
+        rocks(&mut batch);
+        let mesh = batch.finish();
+        let vertices = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+        let indices: Vec<_> = mesh.indices().unwrap().iter().collect();
+        for i in 0..VENTS.len() {
+            let (p, len, r) = vent(i);
+            if r < 1. {
+                continue;
+            }
+            let top = roof(p) - len;
+            let mut nearest = f32::INFINITY;
+            for tri in indices.as_chunks::<3>().0 {
+                let [a, b, c] = tri.map(|k| Vec3::from(vertices[k]));
+                let lo = a.min(b).min(c);
+                let hi = a.max(b).max(c);
+                if lo.y <= top && hi.y >= LAKE {
+                    nearest = nearest.min(p.distance(p.clamp(lo.xz(), hi.xz())));
+                }
+            }
+            assert!(nearest >= 2.4 * r, "rock obstructs lavafall at {p:?}, clearance {nearest}");
+        }
+    }
 
     #[test]
     fn cave_encloses_the_arena_and_drops_clear_the_edges() {

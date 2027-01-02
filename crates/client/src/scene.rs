@@ -15,6 +15,7 @@ use rift_arena::{
 };
 use std::collections::BTreeMap;
 
+const DEFAULT_SUN: Vec3 = vec3(-44., 69., 36.);
 const CLOUD_SHADER: Handle<Shader> = bevy::asset::uuid_handle!("88791541-f85b-48fc-8053-0c817c61fdfa");
 const CLOUD_MATERIAL: Handle<CloudMaterial> =
     bevy::asset::uuid_handle!("1af1fcdb-0c17-4b6c-9369-602f2f25d1f6");
@@ -42,7 +43,10 @@ const BASALT_MATERIAL: Handle<BasaltMaterial> =
     bevy::asset::uuid_handle!("ae712a6a-a390-42a8-88be-417886ef4c9a");
 
 #[derive(Asset, TypePath, bevy::render::render_resource::AsBindGroup, Clone)]
-struct BasaltMaterial {}
+pub struct BasaltMaterial {
+    #[uniform(0)]
+    clock: Vec4,
+}
 
 impl Material for BasaltMaterial {
     fn fragment_shader() -> bevy::shader::ShaderRef {
@@ -55,7 +59,7 @@ pub fn scenery_plugin(app: &mut App) {
     bevy::asset::load_internal_asset!(app, BASALT_SHADER, "basalt.wgsl", Shader::from_wgsl);
     app.world_mut()
         .resource_mut::<Assets<BasaltMaterial>>()
-        .insert(BASALT_MATERIAL.id(), BasaltMaterial {})
+        .insert(BASALT_MATERIAL.id(), BasaltMaterial { clock: Vec4::ZERO })
         .unwrap();
 
     app.add_plugins(MaterialPlugin::<CloudMaterial>::default());
@@ -172,7 +176,7 @@ pub fn init(
             ..default()
         }
         .build(),
-        Transform::from_xyz(-44., 69., 36.).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_translation(DEFAULT_SUN).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     commands.spawn((
         Mesh3d(drift.clone()),
@@ -221,7 +225,12 @@ pub fn init(
     let ocean = commands
         .spawn((
             Mesh3d(meshes.add(models::ocean())),
-            MeshMaterial3d(matte.clone()),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                alpha_mode: AlphaMode::Blend,
+                perceptual_roughness: 0.92,
+                reflectance: 0.2,
+                ..default()
+            })),
             Visibility::Hidden,
             NotShadowCaster,
         ))
@@ -279,8 +288,8 @@ pub fn rebuild(
     mut commands: Commands,
     mut g: ResMut<Session>,
     mut stage: ResMut<Stage>,
-    mut images: ResMut<Assets<Image>>,
-    lights: (Single<&mut DirectionalLight>, ResMut<GlobalAmbientLight>),
+    (mut images, mut basalt): (ResMut<Assets<Image>>, ResMut<Assets<BasaltMaterial>>),
+    lights: (Single<(&mut DirectionalLight, &mut Transform)>, ResMut<GlobalAmbientLight>),
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let arena = g.game.state.arena;
@@ -302,13 +311,18 @@ pub fn rebuild(
             Fjord => (0xb3c5ff, 1080., 2840.),
             Spires => (0xaa8fff, 920., 2280.),
             Highlands => (0xaba9ff, 850., 2240.),
-            Breakwater | Caldera => (0xafa6de, 1060., 3100.),
+            Breakwater => (0xbdb6e0, 1360., 3100.),
+            Caldera => (0xffdbc9, 1460., 0.),
             _ => (0xc6deff, 1170., 3120.),
         };
-        let (mut sun, mut ambient) = lights;
+        let (light, mut ambient) = lights;
+        let (mut sun, mut pose) = light.into_inner();
+        let direction = if arena == Breakwater { models::sky::breakwater_sun() } else { DEFAULT_SUN };
+        *pose = Transform::from_translation(direction).looking_at(Vec3::ZERO, Vec3::Y);
         ambient.color = color(fill);
         ambient.brightness = strength;
         sun.illuminance = key;
+        sun.shadows_enabled = arena != Caldera;
         sun.color = color(theme.sun);
         stage.arena = Some(arena);
         commands.entity(stage.ocean).insert(if arena == rift_arena::Arena::Breakwater {
@@ -324,14 +338,38 @@ pub fn rebuild(
         });
         let mut scenery = commands.entity(stage.scenery);
         if arena == Caldera {
+            // Approximate the lake with broad, shadowless pools of light along both shores.
+            scenery.with_children(|lake| {
+                for x in [-64., 0., 64.] {
+                    for z in [-34., 34.] {
+                        lake.spawn((
+                            PointLight {
+                                color: color(0xff792e),
+                                intensity: 6_000_000.,
+                                range: 95.,
+                                radius: 16.,
+                                shadows_enabled: false,
+                                ..default()
+                            },
+                            Transform::from_xyz(x, -14., z),
+                        ));
+                    }
+                }
+            });
             scenery.remove::<MeshMaterial3d<StandardMaterial>>().insert(MeshMaterial3d(BASALT_MATERIAL));
         } else {
-            scenery.remove::<MeshMaterial3d<BasaltMaterial>>().insert(MeshMaterial3d(stage.bright.clone()));
+            scenery
+                .despawn_related::<Children>()
+                .remove::<MeshMaterial3d<BasaltMaterial>>()
+                .insert(MeshMaterial3d(stage.bright.clone()));
         }
         meshes.insert(stage.outlands.id(), outlands).unwrap();
         meshes.insert(stage.mist.id(), mist).unwrap();
     }
     let (t, _) = g.scene_time(&time);
+    if arena == rift_arena::Arena::Caldera {
+        basalt.get_mut(&BASALT_MATERIAL).unwrap().clock.x = t;
+    }
     let dirty = g.game.terrain.take_dirty();
     let mut heights = std::collections::HashMap::new();
     for key in &dirty {
@@ -434,13 +472,7 @@ pub fn camera(
     for (mut sky, layer) in &mut skies {
         // Breakwater's ships circle the lake inside the watershed.
         let lake = layer.airships && arena == rift_arena::Arena::Breakwater;
-        sky.scale = Vec3::splat(if lake {
-            0.82
-        } else if large {
-            4.5
-        } else {
-            1.
-        });
+        sky.scale = Vec3::splat(if large && !lake { 4.5 } else { 1. });
         sky.translation = if lake { Vec3::ZERO } else { transform.translation };
         if layer.moving {
             let yaw = if arena == rift_arena::Arena::Summit { 0.07 * (t * 0.09).sin() } else { t * 0.012 };

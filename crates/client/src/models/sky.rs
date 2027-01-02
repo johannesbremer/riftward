@@ -15,7 +15,13 @@ fn fade(a: u32, b: u32, t: f32) -> [f32; 4] {
     Vec4::from(tint(a, 1.)).lerp(tint(b, 1.).into(), t.clamp(0., 1.)).to_array()
 }
 
+pub(super) const BREAKWATER_AZIMUTH: f32 = -1.42;
+const BREAKWATER_SUN: (f32, f32, f32, u32) = (BREAKWATER_AZIMUTH, 0.125, 34., 0xfffcd3);
 const SUMMIT_SUN: (f32, f32, f32, u32) = (-0.9, 0.39, 22., 0xffffdf);
+
+pub fn breakwater_sun() -> Vec3 {
+    (radial(BREAKWATER_SUN.0) + Vec3::Y * BREAKWATER_SUN.1).normalize()
+}
 
 pub fn summit_sun() -> Vec3 {
     (radial(SUMMIT_SUN.0) + Vec3::Y * SUMMIT_SUN.1).normalize()
@@ -27,7 +33,7 @@ pub fn build(arena: Arena, palette: [u32; 4]) -> (Mesh, Mesh) {
     let [deep, low, horizon, zenith] = palette;
     let (azimuth, elevation, radius, light) = match arena {
         Sunvault => (-0.42, 0.28, 27., 0xfff8bc),
-        Breakwater => (-1.42, 0.115, 34., 0xffef99),
+        Breakwater => BREAKWATER_SUN,
         Crags => (-0.7, 0.48, 15., 0xffffdf),
         Fjord => (-0.52, 0.28, 16., 0xd5fcff),
         Caldera => return (sky.finish(), wind.finish()),
@@ -75,6 +81,16 @@ pub fn build(arena: Arena, palette: [u32; 4]) -> (Mesh, Mesh) {
         let mut c = Vec4::from(fade(c0, c1, (h - y0) / (y1 - y0)));
         let d = dir.distance(sun);
         c = c.lerp(tint(light, 1.).into(), (0.83 * (-6. * d).exp() + 0.16 * (-2.6 * d).exp()).min(1.));
+        if arena == Breakwater {
+            // A long red afterglow along the horizon, then a smaller golden
+            // aureole. Keep the upper sky violet away from the rising sun.
+            let across = radial(a).distance(radial(azimuth));
+            let dawn = (-1.6 * across.powi(2) - 7. * (h - 0.11).powi(2)).exp();
+            let rose = fade(0xff451c, 0xe63157, ((h - 0.09) * 3.8).clamp(0., 1.));
+            c = c.lerp(rose.into(), dawn);
+            c = c.lerp(tint(0xff9125, 1.).into(), (-7. * across.powi(2) - 31. * (h - 0.09).powi(2)).exp());
+            c = c.lerp(tint(0xffdb62, 1.).into(), (-10. * (d - 0.11).max(0.)).exp());
+        }
         if arena == Fjord {
             for j in [0., 1.] {
                 let edge = 0.19 + j * 0.21 + 0.078 * (a * 5. + j).sin() + 0.038 * (a * 11.).cos();
@@ -115,6 +131,9 @@ pub fn build(arena: Arena, palette: [u32; 4]) -> (Mesh, Mesh) {
             let y = sample(i + 3200) * if arena == Spires { 2. } else { 0.92 }
                 + if arena == Spires { -1. } else { 0.08 };
             let dir = radial(a) * (1. - y * y).sqrt() + Vec3::Y * y;
+            if arena == Breakwater && dir.distance(sun) < 0.85 {
+                continue;
+            }
             let size = 0.23 + sample(i + 7800).powi(5) * 0.82;
             let col = fade(0x7d94e9, 0xffffed, sample(i + 7200));
             let right = radial(a + FRAC_PI_2);
@@ -129,6 +148,9 @@ pub fn build(arena: Arena, palette: [u32; 4]) -> (Mesh, Mesh) {
             }
         }
     }
+    if arena == Breakwater {
+        sea_horizon(&mut sky);
+    }
     orb(&mut sky, arena, sun, radius, light);
     if arena == Spires {
         moons(&mut sky);
@@ -138,9 +160,13 @@ pub fn build(arena: Arena, palette: [u32; 4]) -> (Mesh, Mesh) {
         skyline(&mut sky, arena, deep);
     }
     match arena {
-        Breakwater | Sunvault => {
+        Breakwater => {
+            zeppelin(&mut wind, -0.86, 0.82, 195., 108.);
+            zeppelin(&mut wind, 1.82, 0.67, 209., 128.);
+        }
+        Sunvault => {
             for (i, a) in [-0.86, 0.41, 1.82, 3.55].into_iter().enumerate() {
-                zeppelin(&mut wind, a, if i % 2 == 0 { 1. } else { 0.65 }, i as f32);
+                zeppelin(&mut wind, a, if i % 2 == 0 { 1. } else { 0.65 }, 181., 55. + i as f32 * 6.);
             }
         }
         Highlands => lanterns(&mut wind),
@@ -230,6 +256,25 @@ fn moons(m: &mut Batch) {
     planet(m, (radial(-2.51) + Vec3::Y * 0.26).normalize(), 35., 0x771962, 0xffbc66, false);
 }
 
+// The last stretch of open sea follows the eye like the sky. Its upper
+// edge stays at zero elevation even when looking down from a mast.
+fn sea_horizon(mesh: &mut Batch) {
+    const WIDTH: usize = 240;
+    const ROWS: usize = 72;
+    grid(mesh, WIDTH, ROWS, |i, j| {
+        let angle = (i as f32 / WIDTH as f32 - 0.5) * 1.32;
+        let t = j as f32 / (ROWS - 1) as f32;
+        let dip = (1. - t).powi(2) * 0.42;
+        let ray = radial(BREAKWATER_AZIMUTH + angle);
+        let ripple = sample((j * WIDTH + i / 6) as u32);
+        let warmth = (-10. * angle * angle).exp();
+        let base = Vec4::from(fade(0x443f5a, 0xb97656, warmth * (0.25 + 0.48 * t + 0.16 * ripple)));
+        let glint = (-angle.powi(2) / (0.021 + dip * 0.34).powi(2)).exp();
+        let color = base.lerp(tint(0xffedac, 1.).into(), glint * (0.46 + 0.54 * ripple));
+        ((ray - Vec3::Y * dip) * 340., color.to_array())
+    });
+}
+
 fn orb(m: &mut Batch, arena: Arena, dir: Vec3, r: f32, light: u32) {
     let right = dir.cross(Vec3::Y).normalize();
     let up = right.cross(dir);
@@ -242,7 +287,7 @@ fn orb(m: &mut Batch, arena: Arena, dir: Vec3, r: f32, light: u32) {
             Spires => {
                 fade(0x442486, 0xff9bb5, 0.46 + y * 0.5 + 0.11 * (y * 33.).sin() + 0.06 * (y * 67.).sin())
             }
-            Breakwater => fade(0xff8238, light, 0.56 + y * 0.75),
+            Breakwater => fade(0xff9a27, light, (0.72 + y * 0.65).min(1.)),
             _ => tint(light, 1.),
         };
         let strip = |l, h, d| {
@@ -509,13 +554,9 @@ pub fn clouds(arena: Arena) -> Mesh {
     mesh.finish()
 }
 
-fn zeppelin(m: &mut Batch, a: f32, k: f32, id: f32) {
-    let mut ship = Part::new(
-        m,
-        radial(a) * 181. + Vec3::Y * (55. + id * 6.),
-        Quat::from_rotation_y(-a - FRAC_PI_2 + 0.2),
-        k,
-    );
+fn zeppelin(m: &mut Batch, a: f32, k: f32, radius: f32, height: f32) {
+    let mut ship =
+        Part::new(m, radial(a) * radius + Vec3::Y * height, Quat::from_rotation_y(-a - FRAC_PI_2 + 0.2), k);
     let hide = 0xffd69a;
     let trim = 0x9d3542;
     let dark = 0x41283a;
@@ -651,6 +692,30 @@ pub fn weather(mesh: &mut Batch, arena: Arena, eye: Vec3, t: f32) {
 mod tests {
     use super::*;
     use bevy::mesh::VertexAttributeValues;
+
+    #[test]
+    fn breakwater_airships_clear_the_shore_throughout_their_orbit() {
+        let (_, ships) = build(Breakwater, crate::theme::theme(Breakwater).sky);
+        let (shore, _) = crate::models::wonder::landscape(Breakwater);
+        let mut radius = 0_f32;
+        let mut bottom = f32::INFINITY;
+        for &v in ships.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap() {
+            radius = radius.max(Vec3::from(v).xz().length());
+            bottom = bottom.min(v[1]);
+        }
+        // Yaw preserves radius. Allow for the vertical bob and a margin for
+        // terrain faces that reach inward from beyond the flight path.
+        let peak = shore
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap()
+            .iter()
+            .filter(|v| Vec3::from(**v).xz().length() < radius + 10.)
+            .map(|v| v[1])
+            .fold(0_f32, f32::max);
+        assert!(bottom - 1.4 > peak + 5., "fleet bottom {bottom}, peak {peak}, radius {radius}");
+    }
 
     #[test]
     fn sky_layers_stay_outside_play_and_inside_the_far_plane() {
