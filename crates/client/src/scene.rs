@@ -37,7 +37,27 @@ impl Material for CloudMaterial {
     }
 }
 
-pub fn cloud_plugin(app: &mut App) {
+const BASALT_SHADER: Handle<Shader> = bevy::asset::uuid_handle!("cfa78129-a4bb-4ba3-b891-9328dd17ed92");
+const BASALT_MATERIAL: Handle<BasaltMaterial> =
+    bevy::asset::uuid_handle!("ae712a6a-a390-42a8-88be-417886ef4c9a");
+
+#[derive(Asset, TypePath, bevy::render::render_resource::AsBindGroup, Clone)]
+struct BasaltMaterial {}
+
+impl Material for BasaltMaterial {
+    fn fragment_shader() -> bevy::shader::ShaderRef {
+        BASALT_SHADER.into()
+    }
+}
+
+pub fn scenery_plugin(app: &mut App) {
+    app.add_plugins(MaterialPlugin::<BasaltMaterial>::default());
+    bevy::asset::load_internal_asset!(app, BASALT_SHADER, "basalt.wgsl", Shader::from_wgsl);
+    app.world_mut()
+        .resource_mut::<Assets<BasaltMaterial>>()
+        .insert(BASALT_MATERIAL.id(), BasaltMaterial {})
+        .unwrap();
+
     app.add_plugins(MaterialPlugin::<CloudMaterial>::default());
     bevy::asset::load_internal_asset!(app, CLOUD_SHADER, "summit_cloud.wgsl", Shader::from_wgsl);
     app.world_mut()
@@ -65,6 +85,8 @@ pub struct Stage {
     water: Handle<StandardMaterial>,
     arena: Option<rift_arena::Arena>,
     outlands: Handle<Mesh>,
+    scenery: Entity,
+    bright: Handle<StandardMaterial>,
     mist: Handle<Mesh>,
     statue_clouds: Entity,
     ocean: Entity,
@@ -178,12 +200,7 @@ pub fn init(
         depth_bias: -2000.,
         ..default()
     });
-    commands.spawn((
-        Mesh3d(outlands.clone()),
-        MeshMaterial3d(bright.clone()),
-        NoFrustumCulling,
-        NotShadowCaster,
-    ));
+    let scenery = commands.spawn((Mesh3d(outlands.clone()), NoFrustumCulling, NotShadowCaster)).id();
     let clouds = meshes.reserve_handle();
     commands.spawn((
         Mesh3d(clouds.clone()),
@@ -223,7 +240,7 @@ pub fn init(
     commands.spawn((Mesh3d(fx.clone()), MeshMaterial3d(bright.clone()), NoFrustumCulling, NotShadowCaster));
     commands.spawn((
         Mesh3d(hands.clone()),
-        MeshMaterial3d(bright),
+        MeshMaterial3d(bright.clone()),
         RenderLayers::layer(1),
         NoFrustumCulling,
         NotShadowCaster,
@@ -237,6 +254,8 @@ pub fn init(
         water,
         arena: None,
         outlands,
+        scenery,
+        bright,
         mist,
         statue_clouds,
         ocean,
@@ -303,6 +322,12 @@ pub fn rebuild(
         } else {
             Visibility::Hidden
         });
+        let mut scenery = commands.entity(stage.scenery);
+        if arena == Caldera {
+            scenery.remove::<MeshMaterial3d<StandardMaterial>>().insert(MeshMaterial3d(BASALT_MATERIAL));
+        } else {
+            scenery.remove::<MeshMaterial3d<BasaltMaterial>>().insert(MeshMaterial3d(stage.bright.clone()));
+        }
         meshes.insert(stage.outlands.id(), outlands).unwrap();
         meshes.insert(stage.mist.id(), mist).unwrap();
     }

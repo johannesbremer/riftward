@@ -107,7 +107,7 @@ fn configure(args: Options, filming: bool) -> App {
     }
     app.insert_resource(game)
         .add_plugins(plugins)
-        .add_plugins(scene::cloud_plugin)
+        .add_plugins(scene::scenery_plugin)
         .insert_resource(args)
         .init_resource::<hud::Hotspots>()
         .add_systems(Startup, (scene::init, hud::init));

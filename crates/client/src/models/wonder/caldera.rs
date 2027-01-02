@@ -19,7 +19,7 @@ fn lake(mesh: &mut Batch) {
     // identical, including the displacement of the surface.
     const W: u16 = 241;
     const H: u16 = 203;
-    let colors = [0x211c28, 0x4b2831, 0x9c261d, 0xf63807, 0xff740a, 0xffbe36, 0xfff1a4]
+    let colors = [0x130f1b, 0x261726, 0x561c23, 0xdc2705, 0xff6304, 0xffb019, 0xffef92]
         .map(|rgb| Vec4::from(tint(rgb, 1.)));
     for sx in [-1., 1.] {
         for sz in [-1., 1.] {
@@ -41,7 +41,7 @@ fn lake(mesh: &mut Batch) {
                 let bank = (p.abs() - vec2(61., 0.)).length() - 38.;
                 let shore = (1. - (p / vec2(166., 114.)).length()) * 120.;
                 let crust = (1. - (shore.min(bank) + 3. * grain + 5. * current) / 13.).clamp(0., 1.);
-                let heat = (1.5 + 1.7 * melt + 0.67 * grain + 2.2 * crack + 2.65 * fold
+                let heat = (0.88 + 1.9 * melt + 0.51 * grain + 2.4 * crack + 3.35 * fold
                     - crust * (1.7 - 0.9 * crack))
                     .clamp(0., 5.999);
                 let j = heat as usize;
@@ -79,7 +79,7 @@ fn column(mesh: &mut Batch, pos: Vec3, radius: f32, height: f32, seed: u32) {
         let a = corner(i);
         let b = corner(i + 1);
         let k = light * (0.48 + 0.65 * sample(seed + i));
-        let shades = [tint(0xff9a22, 1.), tint(0xc03c13, k), tint(0x2d2330, k), tint(0x5b3e40, k)];
+        let shades = [tint(0xff9a22, 1.), tint(0xb4300b, k), tint(0x2d2330, k), tint(0x422934, k)];
         for j in 0..3 {
             mesh.quad(
                 [a[j], a[j + 1], b[j + 1], b[j]],
@@ -89,7 +89,7 @@ fn column(mesh: &mut Batch, pos: Vec3, radius: f32, height: f32, seed: u32) {
             );
         }
         let center = pos + Vec3::Y * height;
-        mesh.quad([center, b[3], a[3], center], Vec3::Y, [tint(0x60444a, k); 4], 0);
+        mesh.quad([center, b[3], a[3], center], Vec3::Y, [tint(0x372331, k); 4], 0);
     }
 }
 
@@ -101,8 +101,9 @@ const SPAN: Vec2 = vec2(191., 167.);
 
 fn roof(p: Vec2) -> f32 {
     let r = (p / SPAN).length().min(1.);
-    105. + (1. - r * r).sqrt() * 76.
-        + 13. * turbulence(p * 0.026)
+    118. + (1. - r * r).sqrt() * 58.
+        + 27. * turbulence(p * 0.011 + 15.)
+        + 8. * turbulence(p * 0.026)
         + 6. * turbulence(p * 0.071)
         + 2.4 * turbulence(p * 0.21)
 }
@@ -124,9 +125,105 @@ fn shell(i: usize, j: usize) -> Vec3 {
     let relief = (flute + 11. * strata + 11. - 33. * (1. - t).powi(5)
         + (ledge * 6. - 31. * ravine) * (t * 5.).min(1.))
         * (1. - t.powi(4));
-    let p = edge + edge.normalize() * relief;
+    let alcove = (0.36 + 0.64 * turbulence(edge * 0.016 + t)).max(0.);
+    let p = edge + edge.normalize() * (relief + 94. * alcove * (PI * t).sin().powi(2));
     let y = (LAKE - 5.).lerp(roof(edge), t) + 2. * strata;
     vec3(p.x, y, p.y)
+}
+
+// Project the lake and the nearest lava columns onto the fractured rock.
+// All coordinates are in world space so the lighting stays fixed as we move.
+fn basalt(p: Vec3, n: Vec3, grain: f32) -> [f32; 4] {
+    let patch = turbulence(p.xz() * 0.039 + vec2(0.018, 0.041) * p.y);
+    let rough = turbulence(p.xy() * 0.19 + p.z * 0.13);
+    let mineral = (0.28 + 0.57 * patch + 0.25 * rough).clamp(0., 1.);
+    let ambient = (0.38 + 0.32 * n.x - 0.17 * n.z + 0.21 * grain).max(0.12);
+    let base = Vec4::from(tint(0x211c33, ambient)).lerp(tint(0x532a36, ambient).into(), mineral);
+    let facing = n.dot((vec3(0., LAKE, 0.) - p).normalize_or_zero()).max(0.);
+    let height = (p.y - LAKE).max(0.);
+    let mut glow = (0.12 + 0.88 * facing) * (0.65 + 0.55 * grain) * (-height / 42.).exp();
+    for &(x, z, r) in &VENTS {
+        if r < 1. {
+            continue;
+        }
+        let delta = vec3(x - p.x, (p.y.min(66.) - p.y) * 1.6, z - p.z);
+        let d2 = delta.length_squared();
+        glow += (0.035 + n.dot(delta.normalize_or_zero()).max(0.)) * r * 0.37 / (1. + d2 / 480.);
+    }
+    let crack = (1. - (patch + rough * 0.23).abs() * 22.).max(0.).powi(2)
+        * (turbulence(p.zy() * 0.035 + p.x * 0.02) - 0.25).max(0.);
+    let heat = 0.65 * (-height / 4.).exp() + 0.26 * glow + crack;
+    (base + vec4(1., 0.105, 0.012, 0.) * heat * (0.62 + 0.38 * rough)).to_array()
+}
+
+// Sweep a broken, fluted cross section along each rock bridge or buttress.
+fn ridge(mesh: &mut Batch, seed: u32, path: impl Fn(f32) -> (Vec3, f32)) {
+    const SIDES: usize = 44;
+    const STEPS: usize = 76;
+    let mut points = Vec::with_capacity(SIDES * (STEPS + 1));
+    for j in 0..=STEPS {
+        let t = j as f32 / STEPS as f32;
+        let (center, r) = path(t);
+        let tangent = (path(t + 0.002).0 - path(t - 0.002).0).normalize();
+        let u = tangent.cross(Vec3::Z).normalize();
+        let v = tangent.cross(u);
+        for k in 0..SIDES {
+            let a = TAU * k as f32 / SIDES as f32;
+            let unit = u * a.cos() + v * a.sin();
+            let q = unit.xy() + unit.z * vec2(0.5, -0.7);
+            let rib = turbulence(q * 3.1 + vec2(t * 4., seed as f32));
+            let chip = turbulence(q * 9. + vec2(seed as f32, t * 18.));
+            let d = 1. + 0.25 * rib + 0.12 * chip + 0.10 * (sample(seed + (j * SIDES + k) as u32) - 0.5);
+            points.push(center + unit * r * d);
+        }
+    }
+    let at = |j: usize, k: usize| points[j * SIDES + k % SIDES];
+    let vertices = (0..=STEPS).flat_map(|j| {
+        (0..SIDES).map(move |k| {
+            let p = at(j, k);
+            let around = at(j, k + 1) - at(j, k + SIDES - 1);
+            let along = at((j + 1).min(STEPS), k) - at(j.saturating_sub(1), k);
+            let n = around.cross(along).normalize_or_zero();
+            (p, basalt(p, n, sample(seed + (j * SIDES + k) as u32)))
+        })
+    });
+    let indices = (0..STEPS).flat_map(|j| {
+        (0..SIDES).flat_map(move |k| {
+            let a = (j * SIDES + k) as u16;
+            let b = (j * SIDES + (k + 1) % SIDES) as u16;
+            let c = a + SIDES as u16;
+            let d = b + SIDES as u16;
+            [a, b, c, c, b, d]
+        })
+    });
+    mesh.unlit_mesh(vertices, indices);
+}
+
+fn bridges(mesh: &mut Batch) {
+    // Leave openings onto the back wall at different elevations.
+    for (seed, x, z, w, h, lean) in
+        [(12, -23., -108., 77., 86., 22.), (36, 104., 106., 44., 72., -8.), (51, -117., 85., 43., 114., -22.)]
+    {
+        ridge(mesh, seed, |t| {
+            let a = PI * t;
+            let p =
+                vec3(x + w * a.cos() + lean * a.sin(), -37. + (h + 37.) * a.sin(), z + 13. * (a * 2.3).sin());
+            let thickness =
+                12. + 18. * a.cos().abs().powi(3) + 4. * (9. * a + seed as f32).sin() + 4. * (5. * a).cos();
+            (p, thickness)
+        });
+    }
+    for (seed, x, z, lean, width) in [
+        (94, 126., -95., 16., 28.),
+        (111, -174., -42., -26., 24.),
+        (163, 171., 45., 25., 19.),
+        (72, -82., -104., 14., 21.),
+    ] {
+        ridge(mesh, seed, |t| {
+            let p = vec3(x + lean * t + 7. * (t * 7.).sin(), -28. + 245. * t, z + 11. * (t * 9.).sin());
+            (p, width * (0.81 + 0.18 * (t * 17.).cos() + 0.44 * (t * PI).cos().abs()))
+        });
+    }
 }
 
 fn cavern(stone: &mut Batch) {
@@ -138,18 +235,7 @@ fn cavern(stone: &mut Batch) {
             let across = at(i + 1, j) - at(i + SECTORS - 1, j);
             let up = at(i, (j + 1).min(ROWS - 1)) - at(i, j.saturating_sub(1));
             let n = across.cross(up).normalize_or_zero();
-            let reflected = n.dot((vec3(0., LAKE, 0.) - p).normalize()).max(0.);
-            let grain = sample((i * ROWS + j) as u32);
-            let patch = turbulence(p.xz() * 0.03 + vec2(0.01, 0.036) * p.y);
-            let grit = turbulence(p.xz() * 0.13 + vec2(0.1, -0.06) * p.y);
-            let rust = (0.34 + 0.63 * patch + 0.21 * grit).clamp(0., 1.);
-            let k = (0.19 + 0.72 * reflected + 0.36 * grain + 0.34 * n.x - 0.42 * n.y).max(0.14);
-            let basalt = Vec4::from(tint(0x302339, k)).lerp(tint(0x98403c, k).into(), rust);
-            let heat = (-(p.y - LAKE).max(0.) / 15.).exp();
-            let fissure = (1. - (patch + grit * 0.16).abs() * 13.).max(0.).powi(2)
-                * (turbulence(p.xz() * 0.055 + vec2(0., p.y * 0.014)) - 0.12).max(0.);
-            let color = basalt.lerp(tint(0xff490e, 1.).into(), (0.76 * heat + fissure).min(1.));
-            (p, color.to_array())
+            (p, basalt(p, n, sample((i * ROWS + j) as u32)))
         })
     });
     let indices = (0..SECTORS).flat_map(|i| {
@@ -176,32 +262,12 @@ fn cavern(stone: &mut Batch) {
             }
         }
     }
-    // Clusters of broken basalt jut from the sides of the chimney.
-    for i in 0..145 {
-        let seed = 39117 + i * 131;
-        let p = at((i as usize * 317) % SECTORS, 6 + (sample(seed) * 27.) as usize);
-        let width = 3. + sample(seed + 1).powi(2) * 13.;
-        let outward = p.with_y(0.).normalize();
-        let yaw = Quat::from_rotation_y(outward.x.atan2(outward.z));
-        for j in 0..9 {
-            let k = seed + 3 * j;
-            // Embed the rear of each fractured slab in the wall.
-            let offset = vec3(sample(k) - 0.5, sample(k + 1) - 0.5, 0.);
-            let size = width * (1.1 - offset.length());
-            let q = yaw * Quat::from_rotation_z(sample(seed + 81) * 0.84 - 0.42);
-            stone.rotated(
-                p + q * offset * width + outward * (width * 0.57 + sample(k + 2) * 2.),
-                vec3(size, 2.4 * size, width * 2.35),
-                q,
-                [0x41273a, 0x542b39, 0x743338, 0x392136][(k % 4) as usize],
-            );
-        }
-    }
-    for i in 0..570 {
+    bridges(stone);
+    for i in 0..152 {
         let key = 8192 + i * 11;
         let a = TAU * sample(key);
         let p = vec2(a.cos(), a.sin()) * SPAN * (0.94 * sample(key + 1).sqrt());
-        let length = 6. + sample(key + 2).powi(3) * 43.;
+        let length = (9. + sample(key + 2).powi(4) * 64.).min(roof(p) - 82.);
         stalactite(stone, p, length, key, false);
     }
 }
@@ -227,10 +293,10 @@ fn stalactite(stone: &mut Batch, p: Vec2, length: f32, seed: u32, hot: bool) -> 
         let b = rib(i + 1);
         let k = 0.36 + sample(i + seed) * 0.68;
         let c = [
-            tint(0x302437, k),
-            tint(0x523142, k),
-            tint(if hot { 0xb43916 } else { 0x8c4039 }, k),
-            tint(if hot { CORE } else { 0xe46c3e }, k),
+            tint(0x151221, k),
+            tint(0x241924, k),
+            tint(if hot { 0xb43916 } else { 0x42202a }, k),
+            tint(if hot { CORE } else { 0x74352b }, k),
         ];
         for j in 0..3 {
             stone.quad([b[j], b[j + 1], a[j + 1], a[j]], Vec3::Y, [c[j], c[j + 1], c[j + 1], c[j]], 0);
@@ -241,25 +307,31 @@ fn stalactite(stone: &mut Batch, p: Vec2, length: f32, seed: u32, hot: bool) -> 
 
 // All molten streams fall outside the rectangular build area.
 const VENTS: [(f32, f32, f32); 14] = [
-    (-109., -64., 2.1),
+    (-118., -83., 3.7),
     (-81., -57., 0.38),
-    (-34., -83., 1.35),
-    (-29., -86., 0.5),
+    (-18., -139., 5.2),
+    (-8., -140., 1.4),
     (12., -54., 0.29),
-    (69., -69., 0.7),
-    (109., -68., 1.6),
+    (69., -69., 0.44),
+    (92., -103., 2.6),
     (136., 16., 0.44),
     (67., 59., 0.36),
-    (16., 95., 1.9),
+    (81., 125., 3.2),
     (-42., 55., 0.43),
-    (-84., 73., 1.3),
-    (-136., -13., 1.1),
+    (-84., 73., 0.48),
+    (-144., 9., 2.2),
     (-133., 21., 0.38),
 ];
 
 fn vent(i: usize) -> (Vec2, f32, f32) {
     let (x, z, r) = VENTS[i];
-    (vec2(x, z), 31. + sample(409 + i as u32) * 32., r)
+    let p = vec2(x, z);
+    let length = if r > 1. {
+        roof(p) - (33. + sample(409 + i as u32) * 49.)
+    } else {
+        31. + sample(409 + i as u32) * 32.
+    };
+    (p, length, r)
 }
 
 pub(super) fn drips(mesh: &mut Batch, time: f32) {
@@ -297,10 +369,16 @@ pub(super) fn drips(mesh: &mut Batch, time: f32) {
 fn falls(stone: &mut Batch) {
     for i in 0..VENTS.len() {
         let (p, len, r) = vent(i);
-        let tip = stalactite(stone, p, len, 1901 + i as u32 * 71, true);
         if r <= 0.65 {
+            stalactite(stone, p, len, 1901 + i as u32 * 71, true);
             continue;
         }
+        let tip = vec3(p.x, roof(p) - len, p.y);
+        let outward = tip.with_y(0.).normalize();
+        ridge(stone, 390 + i as u32, |t| {
+            let center = tip + outward * (t * 175.) + Vec3::Y * (7. + 40. * t);
+            (center, 1. + 36. * t.max(0.).sqrt() + 3. * (t * 15.).sin())
+        });
         // A broad lip narrows as the stream accelerates. Separate strands
         // spread again at the impact point.
         for k in 0..15 {
@@ -313,7 +391,7 @@ fn falls(stone: &mut Batch) {
                 let spread = 0.46 + 0.7 * (-t * 9.).exp() + 0.48 * t.powi(6);
                 let separation = sample(seed) * t * 0.88;
                 let drift = 0.14 * (t * 12. + a).sin() + 0.19 * sample(seed * 53 + j);
-                let center = tip.with_y((tip.y + 5.).lerp(LAKE, t)) + dir * r * (spread + separation + drift);
+                let center = tip.with_y((tip.y + 8.).lerp(LAKE, t)) + dir * r * (spread + separation + drift);
                 let half = tangent * r * (0.17 + 0.21 * spread + 0.1 * sample(seed + j));
                 let heat = (0.17 + 0.62 * sample(seed + 9) + 0.23 * sample(seed * 32 + j)).min(1.);
                 let color = Vec4::from(tint(0xee2408, 1.)).lerp(tint(CORE, 1.).into(), heat.powi(3));
