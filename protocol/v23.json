@@ -1517,7 +1517,7 @@
   "snapshotEncoding": "lz4-postcard",
   "terrainCrc32": {
     "breakwater/flag": "5d6cc10f",
-    "caldera/flag": "3f078096",
+    "caldera/flag": "7920654c",
     "crags/flag": "2cc79682",
     "fjord/flag": "f64988b5",
     "highlands/flag": "199ed421",

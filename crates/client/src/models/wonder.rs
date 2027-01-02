@@ -5,6 +5,7 @@ use rift_arena::Arena::{self, *};
 use std::f32::consts::{PI, TAU};
 
 mod breakwater;
+mod caldera;
 mod fjord;
 mod olympus;
 pub use olympus::statue_clouds;
@@ -167,6 +168,10 @@ pub fn landscape(arena: Arena) -> (Mesh, Mesh) {
     let b = arena.bounds().as_vec3();
     let (_, base, accent, fog) = palette(arena);
     let sea = arena == Breakwater;
+    if arena == Caldera {
+        caldera::landscape(&mut stone);
+        return (stone.finish(), mist.finish());
+    }
     if arena == Fjord {
         fjord::landscape(&mut stone, &mut mist);
         return (stone.finish(), mist.finish());
@@ -198,7 +203,7 @@ pub fn landscape(arena: Arena) -> (Mesh, Mesh) {
                 (Breakwater, 3) => 20.,
                 _ => (i as f32 + 0.5) * 2. * extent / count as f32 - extent,
             };
-            if main && matches!(arena, Spires | Caldera | Highlands) || (sea && !main) {
+            if main && matches!(arena, Spires | Highlands) || (sea && !main) {
                 previous = None;
                 continue;
             }
@@ -325,6 +330,9 @@ pub fn birds(mesh: &mut Batch, arena: Arena, time: f32) {
 }
 
 pub fn wildlife(mesh: &mut Batch, arena: Arena, time: f32) {
+    if arena == Caldera {
+        caldera::drips(mesh, time);
+    }
     let bounds = arena.bounds().as_vec3();
     let (_, _, accent, _) = palette(arena);
     let high = match arena {
@@ -398,7 +406,12 @@ mod tests {
         };
         let b = arena.bounds().as_vec3();
         for &[x, y, z] in vertices {
-            assert!((arena == Fjord && y < 0.) || x.abs() > b.x || z.abs() > b.z, "{arena:?} at {x},{z}");
+            assert!(
+                ((matches!(arena, Fjord | Caldera) && y < 0.) || (arena == Caldera && y > b.y))
+                    || x.abs() > b.x
+                    || z.abs() > b.z,
+                "{arena:?} at {x},{z}"
+            );
         }
     }
 

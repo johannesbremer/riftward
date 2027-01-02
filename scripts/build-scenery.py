@@ -561,6 +561,10 @@ def caldera():
             if x < 61:
                 h = 8 + max(0, abs(z) - 12)
             h = min(21, h)
+            # Recess the foundation behind the arena lip down to the lava rock.
+            if x >= 34 and r <= 33:
+                for y in range(3):
+                    put(x, y, z, BASALT)
             for y in range(3, h + 1):
                 if (
                     9 <= y <= 13

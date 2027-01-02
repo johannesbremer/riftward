@@ -30,7 +30,7 @@ pub fn build(arena: Arena, palette: [u32; 4]) -> (Mesh, Mesh) {
         Breakwater => (-1.42, 0.115, 34., 0xffef99),
         Crags => (-0.7, 0.48, 15., 0xffffdf),
         Fjord => (-0.52, 0.28, 16., 0xd5fcff),
-        Caldera => (-0.35, 0.32, 30., 0xff9a32),
+        Caldera => return (sky.finish(), wind.finish()),
         Spires => (-0.56, 0.30, 55., 0xe9a6ff),
         Highlands => (-0.36, 0.28, 32., 0xffedc4),
         Summit => SUMMIT_SUN,
@@ -39,7 +39,7 @@ pub fn build(arena: Arena, palette: [u32; 4]) -> (Mesh, Mesh) {
     let night = matches!(arena, Fjord | Spires | Highlands);
     let mid = match arena {
         Breakwater => 0xa34670,
-        Caldera => 0x862d45,
+        Caldera => unreachable!(),
         Fjord => 0x223a85,
         Highlands => 0x663e80,
         Spires => 0x241857,
@@ -74,8 +74,7 @@ pub fn build(arena: Arena, palette: [u32; 4]) -> (Mesh, Mesh) {
         let (y1, c1) = bands[k];
         let mut c = Vec4::from(fade(c0, c1, (h - y0) / (y1 - y0)));
         let d = dir.distance(sun);
-        let glow = if arena == Caldera { 0xff570e } else { light };
-        c = c.lerp(tint(glow, 1.).into(), (0.83 * (-6. * d).exp() + 0.16 * (-2.6 * d).exp()).min(1.));
+        c = c.lerp(tint(light, 1.).into(), (0.83 * (-6. * d).exp() + 0.16 * (-2.6 * d).exp()).min(1.));
         if arena == Fjord {
             for j in [0., 1.] {
                 let edge = 0.19 + j * 0.21 + 0.078 * (a * 5. + j).sin() + 0.038 * (a * 11.).cos();
@@ -255,10 +254,6 @@ fn orb(m: &mut Batch, arena: Arena, dir: Vec3, r: f32, light: u32) {
             ]
         };
         m.quad(strip(-w, w, 0.), -dir, [paint; 4], 0);
-        if arena == Caldera && y.abs() < 0.94 {
-            let inner = (0.94 * 0.94 - y * y).sqrt() * r;
-            m.quad(strip(-inner, inner, -0.4), -dir, [tint(0x30162e, 1.); 4], 0);
-        }
     }
     if arena == Spires {
         for (inner, outer, c) in
@@ -340,7 +335,6 @@ fn skyline(m: &mut Batch, arena: Arena, deep: u32) {
     let (near, far, peak, mist) = match arena {
         Highlands => (0x412255, 0x98567b, 0x54284d, 0xaf638b),
         Summit => (0x7188bd, 0xb6b8dc, 0xfff8ea, 0xffead5),
-        Caldera => (0x46152c, 0x9c3541, 0xff8829, 0xf0491e),
         Crags => (0x125859, 0x56a595, 0x72b74a, 0x66b79e),
         _ => (0xbb5e39, 0xe49755, 0xffdc81, 0xfca559),
     };
@@ -350,7 +344,6 @@ fn skyline(m: &mut Batch, arena: Arena, deep: u32) {
         let paint = if layer == 0 { far } else { near };
         let count = match arena {
             Sunvault => 11,
-            Caldera => 14,
             _ => 32,
         } + layer * 5;
         let peaks: Vec<_> = (0..count)
@@ -361,7 +354,6 @@ fn skyline(m: &mut Batch, arena: Arena, deep: u32) {
                 let height = match arena {
                     Summit => 2. + k.powi(3) * 40. + 38. * a.sin().abs().powi(10),
                     Highlands | Crags => 16. + k * k * 53.,
-                    Caldera if i % 3 == 0 => 49. + k * 22.,
                     _ => 10. + k * 29.,
                 } - layer as f32 * 16.;
                 (a, height)
@@ -378,7 +370,6 @@ fn skyline(m: &mut Batch, arena: Arena, deep: u32) {
                 let x = dx.abs();
                 let slope = match arena {
                     Highlands | Crags => 0.26 * x + (x - 10.).max(0.) * 4.,
-                    Caldera => (x - 5.).max(0.) * (0.86 + 0.24 * (angle * 31.).sin()),
                     Sunvault => (x / 3.).floor() * 2.7,
                     _ => x * 1.29,
                 };
@@ -388,7 +379,6 @@ fn skyline(m: &mut Batch, arena: Arena, deep: u32) {
                     cap = match arena {
                         Summit => (9. + height * 0.22 - slope * 0.55).max(0.),
                         Highlands | Crags => 5.,
-                        Caldera if height > 38. && x < 6. => 2.,
                         Sunvault if x < 4. => 3.,
                         _ => 0.,
                     };
@@ -426,32 +416,6 @@ fn skyline(m: &mut Batch, arena: Arena, deep: u32) {
                     [bottom; 4],
                     0,
                 );
-            }
-        }
-        if arena == Caldera {
-            for (a, y) in peaks.into_iter().filter(|&(_, y)| y > 38.) {
-                // Carry the molten seam into the same haze as the mountain foot.
-                let origin = radial(a) * (d - 1.);
-                let across = radial(a + FRAC_PI_2);
-                let edge = |i: u32| {
-                    let t = i as f32;
-                    let p = origin + across * ((t * 0.76).sin() * 2. + t * 0.4) + Vec3::Y * (y - t * 4.);
-                    let width = across * (1.4 + sample(i) * 0.8);
-                    (p - width, p + width, fade(0xff8413, mist, (t / 30.).powi(2)))
-                };
-                for i in 0..30 {
-                    let (l, r, c) = edge(i);
-                    let (u, v, k) = edge(i + 1);
-                    m.quad([l, r, v, u], Vec3::Y, [c, c, k, k], 0);
-                }
-                let mut cone = Part::new(m, origin, Quat::from_rotation_y(-a), 1.);
-                for i in 0..16 {
-                    cone.add(
-                        vec3(0., y + sample(i + 91) * 27., sample(i + 12) * 17. - 8.),
-                        Vec3::splat(0.88),
-                        0xffba39,
-                    );
-                }
             }
         }
     }
@@ -697,7 +661,7 @@ mod tests {
             let bounds = arena.bounds().as_vec3();
             let span = (bounds * vec3(2., 1., 2.)).length();
             for (mesh, empty) in [
-                (fixed, false),
+                (fixed, arena == Caldera),
                 (moving, matches!(arena, Fjord | Caldera | Crags)),
                 (clouds(arena), matches!(arena, Fjord | Caldera | Spires)),
             ] {
